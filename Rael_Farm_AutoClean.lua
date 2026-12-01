@@ -137,9 +137,11 @@ local function getDroppingRoots()
             table.insert(roots, object)
         end
     end
-    add(getDroppingFolder())
-    -- Kristal Es can be parented directly under the player's own kandang,
-    -- rather than under the manure-only subfolder.
+    local manureFolder = getDroppingFolder()
+    add(manureFolder)
+    -- Scan the owner's whole kandang container as well: special drops may be
+    -- siblings of the Kotoran folder, not children of that folder.
+    add(manureFolder and manureFolder.Parent)
     add(getCurrentPen())
     return roots
 end
@@ -549,10 +551,14 @@ end
 local function getConvertUI()
     local gui = playerGui:FindFirstChild("ConvertUI")
     if not gui then
-        for _, object in ipairs(playerGui:GetChildren()) do
-            if object:IsA("ScreenGui") and object.Name:lower():find("convert", 1, true) then
-                gui = object
-                break
+        for _, candidate in ipairs(playerGui:GetChildren()) do
+            if candidate:IsA("ScreenGui") then
+                local hasMasuk = candidate:FindFirstChild("MasukBtn", true)
+                local hasKlaim = candidate:FindFirstChild("KlaimBtn", true)
+                if hasMasuk and hasKlaim then
+                    gui = candidate
+                    break
+                end
             end
         end
     end
