@@ -616,13 +616,25 @@ local function getConvertUI()
     end
     if not content then return nil end
 
+    local function findGuiButton(root, name)
+        local object = root and root:FindFirstChild(name, true)
+        return object and object:IsA("GuiButton") and object or nil
+    end
+    local function findTextObject(root, name)
+        local object = root and root:FindFirstChild(name, true)
+        if object and (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")) then
+            return object
+        end
+        return nil
+    end
+
     local process = content:FindFirstChild("Proses", true)
     local goldSlot = process and process:FindFirstChild("SlotGold", true)
-    local gold = goldSlot and goldSlot:FindFirstChild("Jumlah", true)
+    local gold = findTextObject(goldSlot, "Jumlah")
     return {
-        masuk = content:FindFirstChild("MasukBtn", true),
-        klaim = content:FindFirstChild("KlaimBtn", true),
-        status = content:FindFirstChild("StatusLbl", true),
+        masuk = findGuiButton(content, "MasukBtn"),
+        klaim = findGuiButton(content, "KlaimBtn"),
+        status = findTextObject(content, "StatusLbl"),
         gold = gold,
         panel = panel
     }
@@ -641,27 +653,29 @@ local function isRateRising()
     return false
 end
 local function clickConvertButton(button)
-    if not button or not button.Parent then return false end
-    local fired = false
+    if not button or not button.Parent or not button:IsA("GuiButton") then
+        return false
+    end
+    if not button.Visible or not button.Active then return false end
 
+    -- Prefer the button's real Activated signal. Do not report success merely
+    -- because firesignal exists: it must actually receive a valid signal.
     if typeof(firesignal) == "function" then
-        pcall(function()
-            if button.MouseButton1Click then firesignal(button.MouseButton1Click) end
-            fired = true
+        local okActivated = pcall(function()
+            firesignal(button.Activated)
         end)
-        if not fired then
-            pcall(function()
-                if button.Activated then firesignal(button.Activated) end
-                fired = true
-            end)
-        end
+        if okActivated then return true end
+
+        local okMouse = pcall(function()
+            firesignal(button.MouseButton1Click)
+        end)
+        if okMouse then return true end
     end
 
-    if not fired and button:IsA("GuiButton") then
-        fired = pcall(function() button:Activate() end)
-    end
-
-    return fired
+    local ok = pcall(function()
+        button:Activate()
+    end)
+    return ok
 end
 
 local function getNearestConvertPrompt()
@@ -764,33 +778,45 @@ local function runAutoConvert()
 
     local beforeGold = readGold(ui)
     local beforeStatus = ui.status and tostring(ui.status.Text or "") or ""
+    local beforeMasukText = tostring(ui.masuk.Text or "")
+    local beforeMasukActive = ui.masuk.Active
+    local beforeKlaimText = tostring(ui.klaim.Text or "")
+    local beforeKlaimActive = ui.klaim.Active
+    local beforeKlaimVisible = ui.klaim.Visible
+
     setStatus("MEMASUKKAN KOTORAN")
     if not clickConvertButton(ui.masuk) then
-        finish("TOMBOL MASUK GAGAL")
+        finish("TOMBOL MASUK TIDAK AKTIF / GAGAL")
         return false
     end
 
-    -- Some game versions make the claim button available immediately;
-    -- others update a status label or the gold amount first.
+    -- Klaim sering terlihat/aktif sejak awal. Itu bukan bukti proses selesai.
+    -- Tunggu perubahan nyata pada status, saldo, atau state tombol UI.
     started = os.clock()
     local processObserved = false
     while alive() and farmEnabled and convertEnabled and os.clock() - started < 45 do
         task.wait(0.35)
         ui = getConvertUI()
-        if not ui then break end
+        if not ui or not ui.masuk or not ui.klaim then break end
 
         local status = ui.status and tostring(ui.status.Text or "") or ""
         local statusLower = status:lower()
         local goldNow = readGold(ui)
-        local claimReady = ui.klaim and ui.klaim.Parent
-            and ui.klaim.Visible and ui.klaim.Active
+        local masukText = tostring(ui.masuk.Text or "")
+        local klaimText = tostring(ui.klaim.Text or "")
+        local claimStateChanged = ui.klaim.Active ~= beforeKlaimActive
+            or ui.klaim.Visible ~= beforeKlaimVisible
+            or klaimText ~= beforeKlaimText
+        local masukStateChanged = ui.masuk.Active ~= beforeMasukActive
+            or masukText ~= beforeMasukText
 
         if goldNow > beforeGold
             or status ~= beforeStatus
             or statusLower:find("selesai", 1, true)
             or statusLower:find("berhasil", 1, true)
             or statusLower:find("klaim", 1, true)
-            or claimReady then
+            or claimStateChanged
+            or masukStateChanged then
             processObserved = true
             break
         end
