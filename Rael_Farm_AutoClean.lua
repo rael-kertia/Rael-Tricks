@@ -138,9 +138,12 @@ local function isDroppingPrompt(prompt)
     local action = (prompt.ActionText or ""):lower()
     local object = (prompt.ObjectText or ""):lower()
     local name = (prompt.Name or ""):lower()
-    return action:find("ambil", 1, true) ~= nil
-        and (object:find("kotoran", 1, true) ~= nil
-        or name:find("ambilkotoran", 1, true) ~= nil)
+    local isFarmDrop = object:find("kotoran", 1, true) ~= nil
+        or name:find("ambilkotoran", 1, true) ~= nil
+        or object:find("kristal es", 1, true) ~= nil
+        or object:find("kristales", 1, true) ~= nil
+        or name:find("kristal", 1, true) ~= nil
+    return action:find("ambil", 1, true) ~= nil and isFarmDrop
 end
 
 local function isCleanPrompt(prompt)
@@ -397,26 +400,84 @@ end
 -- ==========================================
 -- AUTO CONVERT KOTORAN 2000 + KLAIM GOLD
 -- ==========================================
-local function findManureTool()
-    for _, c in ipairs({backpack, player.Character}) do
-        if c then for _, o in ipairs(c:GetChildren()) do
-            if o:IsA("Tool") and o.Name:lower():find("kotoran",1,true) then return o end
-        end end
+local function findManureTools()
+    local found = {}
+    for _, container in ipairs({backpack, player.Character}) do
+        if container then
+            for _, object in ipairs(container:GetChildren()) do
+                if object:IsA("Tool")
+                    and object.Name:lower():find("kotoran", 1, true) then
+                    table.insert(found, object)
+                end
+            end
+        end
     end
+    return found
 end
+
+local function parseStackNumber(value)
+    if typeof(value) == "number" then return value end
+    if typeof(value) ~= "string" then return nil end
+    local digits = value:match("(%d[%d%.,]*)")
+    if not digits then return nil end
+    digits = digits:gsub("[^%d]", "")
+    return digits ~= "" and tonumber(digits) or nil
+end
+
 local function getManureCount()
-    local t=findManureTool(); if not t then return nil end
-    for _, n in ipairs({"Amount","Jumlah","Count","Stack","Quantity","JumlahKotoran"}) do
-        local v=t:GetAttribute(n); if typeof(v)=="number" then return v end
+    local tools = findManureTools()
+    local attributeNames = {
+        "Amount", "Jumlah", "Count", "Stack", "Quantity",
+        "JumlahKotoran", "Kotoran", "Total", "Value"
+    }
+    local valueNameMatches = {
+        "jumlah", "count", "amount", "stack", "quantity", "total"
+    }
+
+    for _, tool in ipairs(tools) do
+        for _, attributeName in ipairs(attributeNames) do
+            local value = tool:GetAttribute(attributeName)
+            if typeof(value) == "number" and value >= 0 then
+                return value
+            end
+        end
+
+        for _, object in ipairs(tool:GetDescendants()) do
+            if object:IsA("IntValue") or object:IsA("NumberValue") then
+                local lowerName = object.Name:lower()
+                for _, match in ipairs(valueNameMatches) do
+                    if lowerName:find(match, 1, true) then
+                        return object.Value
+                    end
+                end
+            end
+        end
+
+        -- Beberapa inventory menampilkan stack langsung pada nama/tooltip Tool.
+        local fromName = parseStackNumber(tool.Name)
+        if fromName then return fromName end
+        local ok, tooltip = pcall(function() return tool.ToolTip end)
+        if ok then
+            local fromTooltip = parseStackNumber(tooltip)
+            if fromTooltip then return fromTooltip end
+        end
     end
-    for _, o in ipairs(t:GetDescendants()) do
-        if o:IsA("IntValue") or o:IsA("NumberValue") then
-            local n=o.Name:lower()
-            if n:find("jumlah") or n:find("count") or n:find("amount") or n:find("stack") then return o.Value end
+
+    -- Fallback untuk inventory yang menyimpan jumlah pada atribut container.
+    for _, container in ipairs({backpack, player}) do
+        for _, attributeName in ipairs(attributeNames) do
+            local value = container:GetAttribute(attributeName)
+            if typeof(value) == "number" and value >= 0 then
+                return value
+            end
         end
     end
 end
-local function isManureFull() local n=getManureCount(); return n~=nil and n>=CONVERT_LIMIT end
+
+local function isManureFull()
+    local count = getManureCount()
+    return count ~= nil and count >= CONVERT_LIMIT
+end
 local function getConvertUI()
     local u=playerGui:FindFirstChild("ConvertUI"); local p=u and u:FindFirstChild("PanelConvert"); local c=p and p:FindFirstChild("Content")
     if not c then return nil end
