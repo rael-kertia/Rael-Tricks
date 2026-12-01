@@ -129,6 +129,21 @@ local function getDroppingFolder()
     return owner and owner:FindFirstChild("Kotoran")
 end
 
+local function getDroppingRoots()
+    local roots, seen = {}, {}
+    local function add(object)
+        if object and not seen[object] then
+            seen[object] = true
+            table.insert(roots, object)
+        end
+    end
+    add(getDroppingFolder())
+    -- Kristal Es can be parented directly under the player's own kandang,
+    -- rather than under the manure-only subfolder.
+    add(getCurrentPen())
+    return roots
+end
+
 -- ==========================================
 -- PROMPT / POSISI
 -- ==========================================
@@ -138,12 +153,25 @@ local function isDroppingPrompt(prompt)
     local action = (prompt.ActionText or ""):lower()
     local object = (prompt.ObjectText or ""):lower()
     local name = (prompt.Name or ""):lower()
-    local isFarmDrop = object:find("kotoran", 1, true) ~= nil
-        or name:find("ambilkotoran", 1, true) ~= nil
-        or object:find("kristal es", 1, true) ~= nil
-        or object:find("kristales", 1, true) ~= nil
-        or name:find("kristal", 1, true) ~= nil
-    return action:find("ambil", 1, true) ~= nil and isFarmDrop
+    local fullPath = ""
+    pcall(function() fullPath = prompt:GetFullName():lower() end)
+
+    local metadata = table.concat({action, object, name, fullPath}, " ")
+    local isFarmDrop =
+        metadata:find("kotoran", 1, true) ~= nil
+        or metadata:find("kristal", 1, true) ~= nil
+        or metadata:find("ice crystal", 1, true) ~= nil
+        or metadata:find("kristales", 1, true) ~= nil
+
+    local isPickupAction =
+        action:find("ambil", 1, true) ~= nil
+        or action:find("pickup", 1, true) ~= nil
+        or action:find("collect", 1, true) ~= nil
+        or name:find("ambil", 1, true) ~= nil
+        or name:find("pickup", 1, true) ~= nil
+        or name:find("collect", 1, true) ~= nil
+
+    return isFarmDrop and isPickupAction
 end
 
 local function isCleanPrompt(prompt)
@@ -401,12 +429,14 @@ end
 -- AUTO CONVERT KOTORAN 2000 + KLAIM GOLD
 -- ==========================================
 local function findManureTools()
-    local found = {}
+    local found, seen = {}, {}
     for _, container in ipairs({backpack, player.Character}) do
         if container then
             for _, object in ipairs(container:GetChildren()) do
                 if object:IsA("Tool")
-                    and object.Name:lower():find("kotoran", 1, true) then
+                    and object.Name:lower():find("kotoran", 1, true)
+                    and not seen[object] then
+                    seen[object] = true
                     table.insert(found, object)
                 end
             end
@@ -416,7 +446,9 @@ local function findManureTools()
 end
 
 local function parseStackNumber(value)
-    if typeof(value) == "number" then return value end
+    if typeof(value) == "number" then
+        return value >= 0 and value or nil
+    end
     if typeof(value) ~= "string" then return nil end
     local digits = value:match("(%d[%d%.,]*)")
     if not digits then return nil end
@@ -433,12 +465,15 @@ local function getManureCount()
     local valueNameMatches = {
         "jumlah", "count", "amount", "stack", "quantity", "total"
     }
+    local total = 0
+    local foundAny = false
 
     for _, tool in ipairs(tools) do
+        local bestForTool
         for _, attributeName in ipairs(attributeNames) do
-            local value = tool:GetAttribute(attributeName)
-            if typeof(value) == "number" and value >= 0 then
-                return value
+            local value = parseStackNumber(tool:GetAttribute(attributeName))
+            if value and (not bestForTool or value > bestForTool) then
+                bestForTool = value
             end
         end
 
@@ -447,28 +482,60 @@ local function getManureCount()
                 local lowerName = object.Name:lower()
                 for _, match in ipairs(valueNameMatches) do
                     if lowerName:find(match, 1, true) then
-                        return object.Value
+                        local value = parseStackNumber(object.Value)
+                        if value and (not bestForTool or value > bestForTool) then
+                            bestForTool = value
+                        end
+                        break
+                    end
+                end
+            elseif object:IsA("TextLabel") or object:IsA("TextButton") then
+                local lowerName = object.Name:lower()
+                local lowerText = (object.Text or ""):lower()
+                if lowerName:find("jumlah", 1, true)
+                    or lowerName:find("count", 1, true)
+                    or lowerName:find("amount", 1, true)
+                    or lowerText:find("kotoran", 1, true) then
+                    local value = parseStackNumber(object.Text)
+                    if value and (not bestForTool or value > bestForTool) then
+                        bestForTool = value
                     end
                 end
             end
         end
 
-        -- Beberapa inventory menampilkan stack langsung pada nama/tooltip Tool.
         local fromName = parseStackNumber(tool.Name)
-        if fromName then return fromName end
+        if fromName and (not bestForTool or fromName > bestForTool) then
+            bestForTool = fromName
+        end
         local ok, tooltip = pcall(function() return tool.ToolTip end)
         if ok then
             local fromTooltip = parseStackNumber(tooltip)
-            if fromTooltip then return fromTooltip end
+            if fromTooltip and (not bestForTool or fromTooltip > bestForTool) then
+                bestForTool = fromTooltip
+            end
+        end
+
+        if bestForTool then
+            total += bestForTool
+            foundAny = true
         end
     end
 
-    -- Fallback untuk inventory yang menyimpan jumlah pada atribut container.
-    for _, container in ipairs({backpack, player}) do
-        for _, attributeName in ipairs(attributeNames) do
-            local value = container:GetAttribute(attributeName)
-            if typeof(value) == "number" and value >= 0 then
-                return value
+    if foundAny then return total end
+
+    -- Fallback: look for an inventory counter explicitly labelled as manure.
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("TextLabel") or object:IsA("TextButton") then
+            local label = (object.Name or ""):lower()
+            local content = (object.Text or ""):lower()
+            if (label:find("kotoran", 1, true) or content:find("kotoran", 1, true))
+                and (label:find("jumlah", 1, true)
+                    or label:find("count", 1, true)
+                    or label:find("amount", 1, true)
+                    or content:find("%d", 1)) then
+                local value = parseStackNumber(object.Text)
+                if value then return value end
             end
         end
     end
@@ -478,11 +545,42 @@ local function isManureFull()
     local count = getManureCount()
     return count ~= nil and count >= CONVERT_LIMIT
 end
+
 local function getConvertUI()
-    local u=playerGui:FindFirstChild("ConvertUI"); local p=u and u:FindFirstChild("PanelConvert"); local c=p and p:FindFirstChild("Content")
-    if not c then return nil end
-    local pr=c:FindFirstChild("Proses"); local g=pr and pr:FindFirstChild("SlotGold")
-    return {masuk=c:FindFirstChild("MasukBtn"),klaim=c:FindFirstChild("KlaimBtn"),status=c:FindFirstChild("StatusLbl"),gold=g and g:FindFirstChild("Jumlah"),panel=p}
+    local gui = playerGui:FindFirstChild("ConvertUI")
+    if not gui then
+        for _, object in ipairs(playerGui:GetChildren()) do
+            if object:IsA("ScreenGui") and object.Name:lower():find("convert", 1, true) then
+                gui = object
+                break
+            end
+        end
+    end
+    if not gui then return nil end
+
+    local panel = gui:FindFirstChild("PanelConvert", true)
+    local content = panel and panel:FindFirstChild("Content", true)
+    if not content then
+        for _, object in ipairs(gui:GetDescendants()) do
+            if object:FindFirstChild("MasukBtn") and object:FindFirstChild("KlaimBtn") then
+                content = object
+                panel = object.Parent
+                break
+            end
+        end
+    end
+    if not content then return nil end
+
+    local process = content:FindFirstChild("Proses", true)
+    local goldSlot = process and process:FindFirstChild("SlotGold", true)
+    local gold = goldSlot and goldSlot:FindFirstChild("Jumlah", true)
+    return {
+        masuk = content:FindFirstChild("MasukBtn", true),
+        klaim = content:FindFirstChild("KlaimBtn", true),
+        status = content:FindFirstChild("StatusLbl", true),
+        gold = gold,
+        panel = panel
+    }
 end
 local function isRateRising()
     local badges={}
@@ -497,22 +595,56 @@ local function isRateRising()
     end
     return false
 end
-local function clickConvertButton(b)
-    if not b or not b.Parent or typeof(firesignal)~="function" then return false end
-    local fired=false
-    pcall(function() firesignal(b.MouseButton1Click); fired=true end)
-    task.wait(0.2)
-    pcall(function() firesignal(b.Activated); fired=true end)
+local function clickConvertButton(button)
+    if not button or not button.Parent then return false end
+    local fired = false
+
+    if typeof(firesignal) == "function" then
+        pcall(function()
+            if button.MouseButton1Click then firesignal(button.MouseButton1Click) end
+            fired = true
+        end)
+        if not fired then
+            pcall(function()
+                if button.Activated then firesignal(button.Activated) end
+                fired = true
+            end)
+        end
+    end
+
+    if not fired and button:IsA("GuiButton") then
+        fired = pcall(function() button:Activate() end)
+    end
+
     return fired
 end
+
 local function getNearestConvertPrompt()
-    local f=World:FindFirstChild("MsinConvert"); local root=getRoot()
-    if not f or not root then return nil end
-    local best,dist=nil,math.huge
-    for _, p in ipairs(f:GetDescendants()) do
-        if p:IsA("ProximityPrompt") and p.Name=="ConvertPrompt" and p.Enabled then
-            local pos=getPosition(p)
-            if pos then local d=(root.Position-pos).Magnitude; if d<dist then best,dist=p,d end end
+    local root = getRoot()
+    if not root then return nil end
+
+    local best, bestDistance
+    for _, object in ipairs(World:GetDescendants()) do
+        if object:IsA("ProximityPrompt") and object.Enabled then
+            local name = (object.Name or ""):lower()
+            local action = (object.ActionText or ""):lower()
+            local target = (object.ObjectText or ""):lower()
+            local path = ""
+            pcall(function() path = object:GetFullName():lower() end)
+
+            local metadata = table.concat({name, action, target, path}, " ")
+            local isConvert = metadata:find("convert", 1, true) ~= nil
+                or metadata:find("konversi", 1, true) ~= nil
+                or metadata:find("mesin emas", 1, true) ~= nil
+            if isConvert then
+                local position = getPosition(object)
+                if position then
+                    local distance = (root.Position - position).Magnitude
+                    if not bestDistance or distance < bestDistance then
+                        best, bestDistance = object, distance
+                    end
+                end
+            end
         end
     end
     return best
@@ -531,53 +663,135 @@ local function closeConvertMachine(panel)
     end
 end
 local function runAutoConvert()
-    if converting or not alive() or not farmEnabled or not convertEnabled or os.clock()-lastConvertAttempt<10 then return false end
-    lastConvertAttempt=os.clock(); converting=true; actionBusy=true
-    local function finish(msg) converting=false; actionBusy=false; if alive() then setStatus(msg) end end
-    setStatus("KOTORAN 2000 - MENUJU MESIN")
-    local prompt=getNearestConvertPrompt()
-    if not prompt then finish("MESIN CONVERT TIDAK DITEMUKAN"); return false end
-    local pos=getPosition(prompt)
-    if not pos or not teleportNear(pos,2) then finish("GAGAL MENUJU MESIN"); return false end
-    if not alive() or not farmEnabled or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
-    if not activatePrompt(prompt) then finish("GAGAL MEMBUKA MESIN"); return false end
-    local start=os.clock(); local ui
+    if converting or not alive() or not farmEnabled or not convertEnabled
+        or os.clock() - lastConvertAttempt < 10 then
+        return false
+    end
+
+    lastConvertAttempt = os.clock()
+    converting = true
+    actionBusy = true
+
+    local function finish(message)
+        converting = false
+        actionBusy = false
+        if alive() then setStatus(message) end
+    end
+
+    local initialCount = getManureCount()
+    setStatus("KOTORAN " .. tostring(initialCount or "?") .. " - CARI MESIN")
+    local prompt = getNearestConvertPrompt()
+    if not prompt then
+        finish("MESIN CONVERT TIDAK DITEMUKAN")
+        return false
+    end
+
+    local position = getPosition(prompt)
+    if not position or not teleportNear(position, 2) then
+        finish("GAGAL MENUJU MESIN")
+        return false
+    end
+    if not alive() or not farmEnabled or not convertEnabled then
+        finish("CONVERT DIBATALKAN")
+        return false
+    end
+
+    if not activatePrompt(prompt) then
+        finish("GAGAL MEMBUKA MESIN")
+        return false
+    end
+
+    local started = os.clock()
+    local ui
     repeat
         task.wait(0.25)
-        if not alive() or not farmEnabled or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
-        ui=getConvertUI()
-    until (ui and ui.masuk and ui.klaim) or os.clock()-start>12
-    if not ui or not ui.masuk or not ui.klaim then finish("UI CONVERT TIDAK TERDETEKSI"); return false end
-    setStatus("MENUNGGU KURS HIJAU / NAIK"); start=os.clock()
-    while alive() and farmEnabled and convertEnabled and os.clock()-start<300 do task.wait(1); if isRateRising() then break end end
-    if not alive() or not farmEnabled or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
-    if not isRateRising() then finish("KURS BELUM NAIK - COBA LAGI"); return false end
-    local before=readGold(ui)
-    setStatus("MEMASUKKAN 2000 KOTORAN")
-    if not clickConvertButton(ui.masuk) then finish("TOMBOL MASUK GAGAL"); return false end
-    start=os.clock(); local done=false
-    while alive() and farmEnabled and convertEnabled and os.clock()-start<60 do
-        task.wait(0.5); ui=getConvertUI()
-        if ui then
-            local st=ui.status and (ui.status.Text or ""):lower() or ""
-            if readGold(ui)>before or st:find("selesai",1,true) or st:find("berhasil",1,true) or st:find("klaim",1,true) then done=true; break end
+        if not alive() or not farmEnabled or not convertEnabled then
+            finish("CONVERT DIBATALKAN")
+            return false
+        end
+        ui = getConvertUI()
+    until (ui and ui.masuk and ui.klaim) or os.clock() - started > 12
+
+    if not ui or not ui.masuk or not ui.klaim then
+        finish("UI CONVERT TIDAK TERDETEKSI")
+        return false
+    end
+
+    local beforeGold = readGold(ui)
+    local beforeStatus = ui.status and tostring(ui.status.Text or "") or ""
+    setStatus("MEMASUKKAN KOTORAN")
+    if not clickConvertButton(ui.masuk) then
+        finish("TOMBOL MASUK GAGAL")
+        return false
+    end
+
+    -- Some game versions make the claim button available immediately;
+    -- others update a status label or the gold amount first.
+    started = os.clock()
+    local processObserved = false
+    while alive() and farmEnabled and convertEnabled and os.clock() - started < 45 do
+        task.wait(0.35)
+        ui = getConvertUI()
+        if not ui then break end
+
+        local status = ui.status and tostring(ui.status.Text or "") or ""
+        local statusLower = status:lower()
+        local goldNow = readGold(ui)
+        local claimReady = ui.klaim and ui.klaim.Parent
+            and ui.klaim.Visible and ui.klaim.Active
+
+        if goldNow > beforeGold
+            or status ~= beforeStatus
+            or statusLower:find("selesai", 1, true)
+            or statusLower:find("berhasil", 1, true)
+            or statusLower:find("klaim", 1, true)
+            or claimReady then
+            processObserved = true
+            break
         end
     end
-    if not alive() or not farmEnabled or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
-    if not done then finish("PROSES CONVERT BELUM TERKONFIRMASI"); return false end
-    ui=getConvertUI()
-    if not ui or not ui.klaim then finish("TOMBOL KLAIM TIDAK DITEMUKAN"); return false end
+
+    if not alive() or not farmEnabled or not convertEnabled then
+        finish("CONVERT DIBATALKAN")
+        return false
+    end
+    if not processObserved then
+        finish("PROSES TIDAK BERUBAH - CEK STATUS MESIN")
+        return false
+    end
+
+    ui = getConvertUI()
+    if not ui or not ui.klaim then
+        finish("TOMBOL KLAIM TIDAK DITEMUKAN")
+        return false
+    end
+
     setStatus("MENGKLAIM GOLD")
-    if not clickConvertButton(ui.klaim) then finish("KLAIM GOLD GAGAL"); return false end
-    start=os.clock()
-    while alive() and farmEnabled and convertEnabled and os.clock()-start<12 do
-        task.wait(0.5); local count=getManureCount()
-        if count==nil or count<CONVERT_LIMIT then
-            closeConvertMachine(ui.panel); task.wait(0.4)
-            finish("CONVERT BERHASIL - FARM LANJUT"); return true
+    if not clickConvertButton(ui.klaim) then
+        finish("KLAIM GOLD GAGAL")
+        return false
+    end
+
+    started = os.clock()
+    while alive() and farmEnabled and convertEnabled and os.clock() - started < 15 do
+        task.wait(0.35)
+        local countNow = getManureCount()
+        local currentUI = getConvertUI()
+        local currentStatus = currentUI and currentUI.status
+            and tostring(currentUI.status.Text or ""):lower() or ""
+
+        if (initialCount and countNow and countNow < initialCount)
+            or (initialCount and countNow and countNow < CONVERT_LIMIT)
+            or currentStatus:find("berhasil", 1, true)
+            or currentStatus:find("diklaim", 1, true) then
+            closeConvertMachine(currentUI and currentUI.panel)
+            finish("CONVERT BERHASIL - FARM LANJUT")
+            return true
         end
     end
-    finish("KLAIM BELUM TERKONFIRMASI"); return false
+
+    finish("KLAIM BELUM TERKONFIRMASI")
+    return false
 end
 
 -- ==========================================
@@ -655,8 +869,8 @@ end)
 -- ==========================================
 
 local function findNextDropping()
-    local folder = getDroppingFolder()
-    if not folder then return nil, nil, false, false end
+    local roots = getDroppingRoots()
+    if #roots == 0 then return nil, nil, false, false end
 
     local root = getRoot()
     if not root then return nil, nil, true, false end
@@ -666,24 +880,29 @@ local function findNextDropping()
     local nearestDistance = math.huge
     local hasDroppings = false
     local hasReady = false
+    local seen = {}
 
-    for _, object in ipairs(folder:GetDescendants()) do
-        if object:IsA("ProximityPrompt")
-            and isDroppingPrompt(object)
-            and object.Enabled then
+    for _, scanRoot in ipairs(roots) do
+        for _, object in ipairs(scanRoot:GetDescendants()) do
+            if object:IsA("ProximityPrompt")
+                and not seen[object]
+                and isDroppingPrompt(object)
+                and object.Enabled then
 
-            hasDroppings = true
-            local position = getPosition(object)
-            if position then
-                local distance = (root.Position - position).Magnitude
-                local last = droppingCooldown[object]
-                local ready = not last or now - last >= DROPPING_RETRY
-                if ready then
-                    hasReady = true
-                    if distance < nearestDistance then
-                        nearest = object
-                        nearestPosition = position
-                        nearestDistance = distance
+                seen[object] = true
+                hasDroppings = true
+                local position = getPosition(object)
+                if position then
+                    local distance = (root.Position - position).Magnitude
+                    local last = droppingCooldown[object]
+                    local ready = not last or now - last >= DROPPING_RETRY
+                    if ready then
+                        hasReady = true
+                        if distance < nearestDistance then
+                            nearest = object
+                            nearestPosition = position
+                            nearestDistance = distance
+                        end
                     end
                 end
             end
@@ -907,13 +1126,13 @@ task.spawn(function()
             continue
         end
 
-        local folder = getDroppingFolder()
-        if not folder then
+        local roots = getDroppingRoots()
+        if #roots == 0 then
             emptyScans += 1
             if emptyScans >= 3 then
                 actionBusy = true
                 farmBusy = true
-                setStatus("FOLDER KOTORAN TIDAK ADA - CEK PAKAN")
+                setStatus("AREA TERNAK TIDAK DITEMUKAN - CEK PAKAN")
                 feedOne()
                 farmBusy = false
                 actionBusy = false
@@ -964,9 +1183,7 @@ task.spawn(function()
 
                     while alive() and farmEnabled and os.clock() - started < 4 do
                         task.wait(0.15)
-                        if not prompt.Parent
-                            or not prompt:IsDescendantOf(folder)
-                            or not prompt.Enabled then
+                        if not prompt.Parent or not prompt.Enabled then
                             collected = true
                             break
                         end
