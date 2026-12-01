@@ -143,6 +143,17 @@ local function getDroppingRoots()
     -- siblings of the Kotoran folder, not children of that folder.
     add(manureFolder and manureFolder.Parent)
     add(getCurrentPen())
+
+    -- Also include sibling drop containers explicitly keyed to this kandang ID.
+    local farm = World:FindFirstChild("TernakLokal")
+    local kandang = getCurrentKandang()
+    if farm and kandang then
+        for _, child in ipairs(farm:GetChildren()) do
+            if child.Name:find(kandang, 1, true) then
+                add(child)
+            end
+        end
+    end
     return roots
 end
 
@@ -465,7 +476,7 @@ local function getManureCount()
         "JumlahKotoran", "Kotoran", "Total", "Value"
     }
     local valueNameMatches = {
-        "jumlah", "count", "amount", "stack", "quantity", "total"
+        "jumlah", "count", "amount", "stack", "quantity", "total", "value", "kotoran"
     }
     local total = 0
     local foundAny = false
@@ -524,6 +535,34 @@ local function getManureCount()
         end
     end
 
+    if foundAny then return total end
+
+    -- Some versions store the stack counter on the player/backpack rather than the Tool.
+    for _, container in ipairs({backpack, player}) do
+        for _, attributeName in ipairs(attributeNames) do
+            local value = parseStackNumber(container:GetAttribute(attributeName))
+            if value and (not total or value > total) then
+                total = value
+                foundAny = true
+            end
+        end
+        for _, object in ipairs(container:GetDescendants()) do
+            if object:IsA("IntValue") or object:IsA("NumberValue") then
+                local lowerName = object.Name:lower()
+                if lowerName:find("kotoran", 1, true)
+                    or lowerName:find("jumlah", 1, true)
+                    or lowerName:find("count", 1, true)
+                    or lowerName:find("amount", 1, true)
+                    or lowerName:find("stack", 1, true) then
+                    local value = parseStackNumber(object.Value)
+                    if value and (not total or value > total) then
+                        total = value
+                        foundAny = true
+                    end
+                end
+            end
+        end
+    end
     if foundAny then return total end
 
     -- Fallback: look for an inventory counter explicitly labelled as manure.
