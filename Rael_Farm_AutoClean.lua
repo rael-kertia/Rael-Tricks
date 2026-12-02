@@ -603,8 +603,13 @@ local function getConvertUI()
     end
     if not gui then return nil end
 
-    local panel = gui:FindFirstChild("PanelConvert", true)
-    local content = panel and panel:FindFirstChild("Content", true)
+    -- Prioritaskan hierarki UI V18.3 yang sudah terbukti.
+    local panel = gui:FindFirstChild("PanelConvert")
+    local content = panel and panel:FindFirstChild("Content")
+    if not content then
+        panel = gui:FindFirstChild("PanelConvert", true)
+        content = panel and panel:FindFirstChild("Content", true)
+    end
     if not content then
         for _, object in ipairs(gui:GetDescendants()) do
             if object:FindFirstChild("MasukBtn") and object:FindFirstChild("KlaimBtn") then
@@ -639,19 +644,6 @@ local function getConvertUI()
         panel = panel
     }
 end
-local function isRateRising()
-    local badges={}
-    local m=playerGui:FindFirstChild("BursaGoldUI"); local p=m and m:FindFirstChild("PanelPasar"); local c=p and p:FindFirstChild("Konten"); local k=c and c:FindFirstChild("KursBox")
-    if k and k:FindFirstChild("Badge") then table.insert(badges,k.Badge) end
-    local u=playerGui:FindFirstChild("ConvertUI"); local cp=u and u:FindFirstChild("PanelConvert"); local cc=cp and cp:FindFirstChild("Content"); local st=cc and cc:FindFirstChild("KursStrip")
-    if st and st:FindFirstChild("Badge") then table.insert(badges,st.Badge) end
-    for _, b in ipairs(badges) do
-        local tx=(b.Text or ""):upper(); local green=false
-        pcall(function() local q=b.BackgroundColor3; green=q.G>q.R and q.G>q.B end)
-        if (tx:find("▲",1,true) or tx:find("NAIK",1,true)) and green then return true end
-    end
-    return false
-end
 local function clickConvertButton(button)
     if not button or not button.Parent or not button:IsA("GuiButton") then
         return false
@@ -682,6 +674,28 @@ local function getNearestConvertPrompt()
     local root = getRoot()
     if not root then return nil end
 
+    -- Struktur yang sudah terbukti bekerja di V18.3:
+    -- workspace.MsinConvert > ConvertPrompt.
+    local folder = World:FindFirstChild("MsinConvert")
+    if folder then
+        local nearest, shortest
+        for _, object in ipairs(folder:GetDescendants()) do
+            if object:IsA("ProximityPrompt")
+                and object.Name == "ConvertPrompt"
+                and object.Enabled then
+                local position = getPosition(object)
+                if position then
+                    local distance = (root.Position - position).Magnitude
+                    if not shortest or distance < shortest then
+                        nearest, shortest = object, distance
+                    end
+                end
+            end
+        end
+        if nearest then return nearest end
+    end
+
+    -- Fallback untuk variasi nama mesin.
     local best, bestDistance
     for _, object in ipairs(World:GetDescendants()) do
         if object:IsA("ProximityPrompt") and object.Enabled then
@@ -690,7 +704,6 @@ local function getNearestConvertPrompt()
             local target = (object.ObjectText or ""):lower()
             local path = ""
             pcall(function() path = object:GetFullName():lower() end)
-
             local metadata = table.concat({name, action, target, path}, " ")
             local isConvert = metadata:find("convert", 1, true) ~= nil
                 or metadata:find("konversi", 1, true) ~= nil
