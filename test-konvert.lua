@@ -630,7 +630,22 @@ local function getInventoryStackCount(matchNames)
             end
         end
     end
-    return foundAny and total or nil
+    if foundAny then return total end
+
+    -- Inventory hotbar may expose stack text (for example "Kristal Es x16").
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("TextLabel") or object:IsA("TextButton") then
+            local text = (object.Text or ""):lower()
+            local label = (object.Name or ""):lower()
+            for _, name in ipairs(matchNames) do
+                if text:find(name,1,true) or label:find(name,1,true) then
+                    local value = parseStackNumber(text)
+                    if value then return value end
+                end
+            end
+        end
+    end
+    return nil
 end
 
 local function getConvertReadiness()
