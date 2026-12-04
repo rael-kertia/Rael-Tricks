@@ -596,11 +596,9 @@ local function getConvertReadiness()
     if bag == nil or ice == nil or tractor == nil then
         return false, "DATA STOK BELUM TERBACA"
     end
-    if bag < CONVERT_LIMIT then
-        return false, "MENUNGGU KOTORAN TAS " .. tostring(bag) .. "/" .. CONVERT_LIMIT
-    end
-    if ice ~= 0 then
-        return false, "KOTORAN ES HARUS KOSONG"
+    local combinedBag = bag + ice
+    if combinedBag < CONVERT_LIMIT then
+        return false, "MENUNGGU TOTAL TAS " .. tostring(combinedBag) .. "/" .. CONVERT_LIMIT
     end
     if tractor ~= 0 then
         return false, "MUATAN TRAKTOR HARUS KOSONG"
@@ -620,7 +618,7 @@ local function getConvertReadiness()
         return false, "MENUNGGU TREN HIJAU"
     end
 
-    return true, "SIAP - TAS " .. tostring(bag) .. " | KURS HIJAU"
+    return true, "SIAP - TOTAL TAS " .. tostring(combinedBag) .. " | KURS HIJAU"
 end
 
 local function getConvertUI()
