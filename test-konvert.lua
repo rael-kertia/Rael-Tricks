@@ -587,37 +587,88 @@ local function isManureFull()
     return count ~= nil and count >= CONVERT_LIMIT
 end
 
--- Syarat konversi server: hanya stok tas, tanpa kotoran es/traktor.
-local function getConvertReadiness()
-    local bag = tonumber(player:GetAttribute("Kotoran_Tas"))
-    local ice = tonumber(player:GetAttribute("Kotoran_Es"))
-    local tractor = tonumber(player:GetAttribute("Traktor_Muatan"))
-
-    if bag == nil or ice == nil or tractor == nil then
-        return false, "DATA STOK BELUM TERBACA"
+-- Baca jumlah item dari Tool inventory; kristal es ikut memenuhi ambang 2.000.
+local function getInventoryStackCount(matchNames)
+    local total, foundAny = 0, false
+    local containers = {backpack, player.Character}
+    for _, container in ipairs(containers) do
+        if container then
+            for _, tool in ipairs(container:GetChildren()) do
+                if tool:IsA("Tool") then
+                    local toolName = (tool.Name or ""):lower()
+                    local matched = false
+                    for _, name in ipairs(matchNames) do
+                        if toolName:find(name, 1, true) then
+                            matched = true
+                            break
+                        end
+                    end
+                    if matched then
+                        local best = parseStackNumber(tool.Name)
+                        for _, attributeName in ipairs({
+                            "Amount", "Jumlah", "Count", "Stack", "Quantity",
+                            "JumlahKotoran", "Kotoran", "Total", "Value"
+                        }) do
+                            local value = parseStackNumber(tool:GetAttribute(attributeName))
+                            if value and (not best or value > best) then best = value end
+                        end
+                        for _, object in ipairs(tool:GetDescendants()) do
+                            if object:IsA("IntValue") or object:IsA("NumberValue") then
+                                local lowerName = object.Name:lower()
+                                if lowerName:find("jumlah",1,true) or lowerName:find("count",1,true)
+                                    or lowerName:find("amount",1,true) or lowerName:find("stack",1,true)
+                                    or lowerName:find("quantity",1,true) or lowerName:find("value",1,true) then
+                                    local value = parseStackNumber(object.Value)
+                                    if value and (not best or value > best) then best = value end
+                                end
+                            end
+                        end
+                        if best then total += best; foundAny = true
+                        else total += 1; foundAny = true end
+                    end
+                end
+            end
+        end
     end
-    local combinedBag = bag + ice
+    return foundAny and total or nil
+end
+
+local function getConvertReadiness()
+    local manure = getManureCount()
+    local ice = getInventoryStackCount({"kristal es", "kristales", "ice crystal"})
+    if manure == nil then
+        return false, "JUMLAH KOTORAN INVENTORY TIDAK TERBACA"
+    end
+    ice = ice or 0
+    local combinedBag = manure + ice
     if combinedBag < CONVERT_LIMIT then
         return false, "MENUNGGU TOTAL TAS " .. tostring(combinedBag) .. "/" .. CONVERT_LIMIT
     end
-    if tractor ~= 0 then
+
+    -- Server juga menjumlah muatan traktor; cek atribut hanya jika tersedia.
+    local tractor = tonumber(player:GetAttribute("Traktor_Muatan"))
+    if tractor == nil then
+        local tractorValue = player:FindFirstChild("Traktor_Muatan", true)
+        if tractorValue and (tractorValue:IsA("IntValue") or tractorValue:IsA("NumberValue")) then
+            tractor = tonumber(tractorValue.Value)
+        end
+    end
+    if tractor and tractor ~= 0 then
         return false, "MUATAN TRAKTOR HARUS KOSONG"
     end
 
     local replicatedStorage = game:GetService("ReplicatedStorage")
     local market = replicatedStorage:FindFirstChild("BursaGold", true)
-    if not market then
-        return false, "DATA BURSA GOLD TIDAK DITEMUKAN"
-    end
-
+    if not market then return false, "DATA BURSA GOLD TIDAK DITEMUKAN" end
     local change = tonumber(market:GetAttribute("Ubah"))
     if change == nil then
-        return false, "PERUBAHAN KURS BELUM TERBACA"
+        local value = market:FindFirstChild("Ubah", true)
+        if value and (value:IsA("NumberValue") or value:IsA("IntValue")) then
+            change = tonumber(value.Value)
+        end
     end
-    if change <= 0.0005 then
-        return false, "MENUNGGU TREN HIJAU"
-    end
-
+    if change == nil then return false, "PERUBAHAN KURS BELUM TERBACA" end
+    if change <= 0.0005 then return false, "MENUNGGU TREN HIJAU" end
     return true, "SIAP - TOTAL TAS " .. tostring(combinedBag) .. " | KURS HIJAU"
 end
 
@@ -789,7 +840,7 @@ local function runAutoConvert()
         finish(reason)
         return false
     end
-    local initialCount = tonumber(player:GetAttribute("Kotoran_Tas"))
+    local initialCount = getManureCount()
     setStatus("KOTORAN TAS " .. tostring(initialCount) .. " - CARI MESIN")
     local prompt = getNearestConvertPrompt()
     if not prompt then
@@ -904,7 +955,7 @@ local function runAutoConvert()
     started = os.clock()
     while alive() and convertEnabled and os.clock() - started < 15 do
         task.wait(0.35)
-        local countNow = tonumber(player:GetAttribute("Kotoran_Tas"))
+        local countNow = getManureCount()
         local currentUI = getConvertUI()
         local currentStatus = currentUI and currentUI.status
             and tostring(currentUI.status.Text or ""):lower() or ""
