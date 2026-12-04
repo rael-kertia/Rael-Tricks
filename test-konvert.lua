@@ -751,6 +751,18 @@ local function getConvertUI()
         panel = panel
     }
 end
+
+local function getGuiObjectText(object)
+    if not object then return "" end
+    if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+        return tostring(object.Text or "")
+    end
+    local label = object:FindFirstChildWhichIsA("TextLabel", true)
+        or object:FindFirstChildWhichIsA("TextButton", true)
+        or object:FindFirstChildWhichIsA("TextBox", true)
+    return label and tostring(label.Text or "") or ""
+end
+
 local function clickConvertButton(button)
     if not button or not button.Parent or not button:IsA("GuiButton") then
         return false
@@ -907,9 +919,9 @@ local function runAutoConvert()
 
     local beforeGold = readGold(ui)
     local beforeStatus = ui.status and tostring(ui.status.Text or "") or ""
-    local beforeMasukText = tostring(ui.masuk.Text or "")
+    local beforeMasukText = getGuiObjectText(ui.masuk)
     local beforeMasukActive = ui.masuk.Active
-    local beforeKlaimText = tostring(ui.klaim.Text or "")
+    local beforeKlaimText = getGuiObjectText(ui.klaim)
     local beforeKlaimActive = ui.klaim.Active
     local beforeKlaimVisible = ui.klaim.Visible
 
@@ -937,8 +949,8 @@ local function runAutoConvert()
         local status = ui.status and tostring(ui.status.Text or "") or ""
         local statusLower = status:lower()
         local goldNow = readGold(ui)
-        local masukText = tostring(ui.masuk.Text or "")
-        local klaimText = tostring(ui.klaim.Text or "")
+        local masukText = getGuiObjectText(ui.masuk)
+        local klaimText = getGuiObjectText(ui.klaim)
         local claimStateChanged = ui.klaim.Active ~= beforeKlaimActive
             or ui.klaim.Visible ~= beforeKlaimVisible
             or klaimText ~= beforeKlaimText
