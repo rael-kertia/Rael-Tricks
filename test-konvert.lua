@@ -587,6 +587,42 @@ local function isManureFull()
     return count ~= nil and count >= CONVERT_LIMIT
 end
 
+-- Syarat konversi server: hanya stok tas, tanpa kotoran es/traktor.
+local function getConvertReadiness()
+    local bag = tonumber(player:GetAttribute("Kotoran_Tas"))
+    local ice = tonumber(player:GetAttribute("Kotoran_Es"))
+    local tractor = tonumber(player:GetAttribute("Traktor_Muatan"))
+
+    if bag == nil or ice == nil or tractor == nil then
+        return false, "DATA STOK BELUM TERBACA"
+    end
+    if bag < CONVERT_LIMIT then
+        return false, "MENUNGGU KOTORAN TAS " .. tostring(bag) .. "/" .. CONVERT_LIMIT
+    end
+    if ice ~= 0 then
+        return false, "KOTORAN ES HARUS KOSONG"
+    end
+    if tractor ~= 0 then
+        return false, "MUATAN TRAKTOR HARUS KOSONG"
+    end
+
+    local replicatedStorage = game:GetService("ReplicatedStorage")
+    local market = replicatedStorage:FindFirstChild("BursaGold", true)
+    if not market then
+        return false, "DATA BURSA GOLD TIDAK DITEMUKAN"
+    end
+
+    local change = tonumber(market:GetAttribute("Ubah"))
+    if change == nil then
+        return false, "PERUBAHAN KURS BELUM TERBACA"
+    end
+    if change <= 0.0005 then
+        return false, "MENUNGGU TREN HIJAU"
+    end
+
+    return true, "SIAP - TAS " .. tostring(bag) .. " | KURS HIJAU"
+end
+
 local function getConvertUI()
     local gui = playerGui:FindFirstChild("ConvertUI")
     if not gui then
@@ -735,7 +771,7 @@ local function closeConvertMachine(panel)
     end
 end
 local function runAutoConvert()
-    if converting or not alive() or not farmEnabled or not convertEnabled
+    if converting or not alive() or not convertEnabled
         or os.clock() - lastConvertAttempt < 10 then
         return false
     end
@@ -750,8 +786,13 @@ local function runAutoConvert()
         if alive() then setStatus(message) end
     end
 
-    local initialCount = getManureCount()
-    setStatus("KOTORAN " .. tostring(initialCount or "?") .. " - CARI MESIN")
+    local ready, reason = getConvertReadiness()
+    if not ready then
+        finish(reason)
+        return false
+    end
+    local initialCount = tonumber(player:GetAttribute("Kotoran_Tas"))
+    setStatus("KOTORAN TAS " .. tostring(initialCount) .. " - CARI MESIN")
     local prompt = getNearestConvertPrompt()
     if not prompt then
         finish("MESIN CONVERT TIDAK DITEMUKAN")
@@ -763,7 +804,7 @@ local function runAutoConvert()
         finish("GAGAL MENUJU MESIN")
         return false
     end
-    if not alive() or not farmEnabled or not convertEnabled then
+    if not alive() or not convertEnabled then
         finish("CONVERT DIBATALKAN")
         return false
     end
@@ -777,7 +818,7 @@ local function runAutoConvert()
     local ui
     repeat
         task.wait(0.25)
-        if not alive() or not farmEnabled or not convertEnabled then
+        if not alive() or not convertEnabled then
             finish("CONVERT DIBATALKAN")
             return false
         end
@@ -797,6 +838,12 @@ local function runAutoConvert()
     local beforeKlaimActive = ui.klaim.Active
     local beforeKlaimVisible = ui.klaim.Visible
 
+    local stillReady, latestReason = getConvertReadiness()
+    if not stillReady then
+        finish(latestReason)
+        return false
+    end
+
     setStatus("MEMASUKKAN KOTORAN")
     if not clickConvertButton(ui.masuk) then
         finish("TOMBOL MASUK TIDAK AKTIF / GAGAL")
@@ -807,7 +854,7 @@ local function runAutoConvert()
     -- Tunggu perubahan nyata pada status, saldo, atau state tombol UI.
     started = os.clock()
     local processObserved = false
-    while alive() and farmEnabled and convertEnabled and os.clock() - started < 45 do
+    while alive() and convertEnabled and os.clock() - started < 45 do
         task.wait(0.35)
         ui = getConvertUI()
         if not ui or not ui.masuk or not ui.klaim then break end
@@ -835,7 +882,7 @@ local function runAutoConvert()
         end
     end
 
-    if not alive() or not farmEnabled or not convertEnabled then
+    if not alive() or not convertEnabled then
         finish("CONVERT DIBATALKAN")
         return false
     end
@@ -857,9 +904,9 @@ local function runAutoConvert()
     end
 
     started = os.clock()
-    while alive() and farmEnabled and convertEnabled and os.clock() - started < 15 do
+    while alive() and convertEnabled and os.clock() - started < 15 do
         task.wait(0.35)
-        local countNow = getManureCount()
+        local countNow = tonumber(player:GetAttribute("Kotoran_Tas"))
         local currentUI = getConvertUI()
         local currentStatus = currentUI and currentUI.status
             and tostring(currentUI.status.Text or ""):lower() or ""
@@ -877,6 +924,23 @@ local function runAutoConvert()
     finish("KLAIM BELUM TERKONFIRMASI")
     return false
 end
+
+-- AUTO CONVERT berjalan independen dari AUTO FARM.
+task.spawn(function()
+    while alive() do
+        task.wait(0.5)
+        if not convertEnabled or converting or actionBusy then
+            continue
+        end
+
+        local ready, reason = getConvertReadiness()
+        if ready then
+            runAutoConvert()
+        elseif reason ~= "DATA STOK BELUM TERBACA" then
+            setStatus(reason)
+        end
+    end
+end)
 
 -- ==========================================
 -- AUTO CLEAN: HANYA PROMPT BERSIHKAN
@@ -1197,11 +1261,6 @@ task.spawn(function()
         task.wait(0.35)
 
         if not farmEnabled or farmBusy or actionBusy then
-            continue
-        end
-
-        if convertEnabled and isManureFull() then
-            runAutoConvert()
             continue
         end
 
