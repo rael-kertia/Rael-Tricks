@@ -648,6 +648,13 @@ local function getInventoryStackCount(matchNames)
     return nil
 end
 
+local function getConvertTotal()
+    local manure = getManureCount()
+    if manure == nil then return nil end
+    local ice = getInventoryStackCount({"kristal es", "kristales", "ice crystal"}) or 0
+    return manure + ice
+end
+
 local function getConvertReadiness()
     local manure = getManureCount()
     local ice = getInventoryStackCount({"kristal es", "kristales", "ice crystal"})
@@ -970,7 +977,7 @@ local function runAutoConvert()
     started = os.clock()
     while alive() and convertEnabled and os.clock() - started < 15 do
         task.wait(0.35)
-        local countNow = getManureCount()
+        local countNow = getConvertTotal()
         local currentUI = getConvertUI()
         local currentStatus = currentUI and currentUI.status
             and tostring(currentUI.status.Text or ""):lower() or ""
@@ -980,7 +987,7 @@ local function runAutoConvert()
             or currentStatus:find("berhasil", 1, true)
             or currentStatus:find("diklaim", 1, true) then
             closeConvertMachine(currentUI and currentUI.panel)
-            finish("CONVERT BERHASIL - FARM LANJUT")
+            finish("CONVERT BERHASIL - TOTAL TAS TERPOTONG")
             return true
         end
     end
