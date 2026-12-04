@@ -862,39 +862,43 @@ local function runAutoConvert()
         finish(reason)
         return false
     end
-    local initialCount = getManureCount()
-    setStatus("KOTORAN TAS " .. tostring(initialCount) .. " - CARI MESIN")
-    local prompt = getNearestConvertPrompt()
-    if not prompt then
-        finish("MESIN CONVERT TIDAK DITEMUKAN")
-        return false
-    end
+    local initialCount = getConvertTotal()
+    setStatus("TOTAL TAS " .. tostring(initialCount or "?") .. " - CEK MESIN")
 
-    local position = getPosition(prompt)
-    if not position or not teleportNear(position, 2) then
-        finish("GAGAL MENUJU MESIN")
-        return false
-    end
-    if not alive() or not convertEnabled then
-        finish("CONVERT DIBATALKAN")
-        return false
-    end
+    -- Pakai panel yang sudah terbuka; buka mesin hanya jika panel belum ada.
+    local ui = getConvertUI()
+    if not (ui and ui.masuk and ui.klaim) then
+        local prompt = getNearestConvertPrompt()
+        if not prompt then
+            finish("MESIN CONVERT TIDAK DITEMUKAN")
+            return false
+        end
 
-    if not activatePrompt(prompt) then
-        finish("GAGAL MEMBUKA MESIN")
-        return false
-    end
-
-    local started = os.clock()
-    local ui
-    repeat
-        task.wait(0.25)
+        local position = getPosition(prompt)
+        if not position or not teleportNear(position, 2) then
+            finish("GAGAL MENUJU MESIN")
+            return false
+        end
         if not alive() or not convertEnabled then
             finish("CONVERT DIBATALKAN")
             return false
         end
-        ui = getConvertUI()
-    until (ui and ui.masuk and ui.klaim) or os.clock() - started > 12
+
+        if not activatePrompt(prompt) then
+            finish("GAGAL MEMBUKA MESIN")
+            return false
+        end
+
+        local started = os.clock()
+        repeat
+            task.wait(0.25)
+            if not alive() or not convertEnabled then
+                finish("CONVERT DIBATALKAN")
+                return false
+            end
+            ui = getConvertUI()
+        until (ui and ui.masuk and ui.klaim) or os.clock() - started > 12
+    end
 
     if not ui or not ui.masuk or not ui.klaim then
         finish("UI CONVERT TIDAK TERDETEKSI")
