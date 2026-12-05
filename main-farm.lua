@@ -1499,7 +1499,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -64, 0, 22)
 title.Position = UDim2.fromOffset(7, 0)
 title.BackgroundTransparency = 1
-title.Text = "RAEL FARM + CLEAN | AFK ON"
+title.Text = "RAEL FARM + CLEAN | BUILD 1205-B"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.TextSize = 11
 title.Font = Enum.Font.GothamBold
@@ -1686,4 +1686,4 @@ connect(gui.Destroying, function()
 end)
 
 updateButtons()
-setStatus("READY - FARM & CLEAN OFF")
+setStatus("BUILD 1205-B - LOADER BARU AKTIF")
