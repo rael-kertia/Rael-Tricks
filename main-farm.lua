@@ -758,15 +758,13 @@ local function clickConvertButton(button)
     -- Jangan mendahulukan Activated: event itu bisa terpanggil tanpa
     -- menjalankan handler transaksi yang dipakai game.
     if typeof(firesignal) == "function" then
-        local okMouse = pcall(function()
+        local mouseOK = pcall(function()
             firesignal(button.MouseButton1Click)
         end)
-        if okMouse then return true end
-
-        local okActivated = pcall(function()
+        local activatedOK = pcall(function()
             firesignal(button.Activated)
         end)
-        if okActivated then return true end
+        if mouseOK or activatedOK then return true end
     end
 
     local ok = pcall(function() button:Activate() end)
@@ -893,9 +891,10 @@ local function runAutoConvert()
 
     local initialTotal = getConvertTotal()
     local manureNow, iceNow = getConvertBreakdown()
-    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
+    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?")
+        .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
 
-    -- Reuse panel yang sedang terbuka; buka hanya jika belum ada.
+    -- Reuse panel if open; otherwise open it through the game's prompt.
     local ui = getConvertUI()
     if not (ui and ui.masuk and ui.klaim) then
         local prompt = getNearestConvertPrompt()
@@ -941,30 +940,24 @@ local function runAutoConvert()
         return false
     end
 
-    -- Simpan baseline sebelum transaksi. Tombol Klaim yang aktif dari saldo
-    -- lama tidak boleh dianggap sebagai bukti bahwa Masukkan berhasil.
+    -- Use the actual GUI button/controller. Calling the RF directly can return
+    -- without proving the UI transaction ran, and can leave this thread waiting.
     local beforeTotal = getConvertTotal()
     local beforeGold = readGold(ui)
 
-    setStatus("MASUKKAN KOTORAN - MENUNGGU KONFIRMASI SERVER")
-    local remoteOK, remoteResult = invokeConvertRemote("Masukkan")
-
-    if not remoteOK then
-        -- Fallback UI hanya bila RemoteFunction tidak tersedia/gagal dipanggil.
-        -- Event yang terpanggil tetap belum dianggap transaksi berhasil.
-        if not clickConvertButton(ui.masuk) then
-            finish("MASUKKAN GAGAL: " .. tostring(remoteResult))
-            return false
-        end
+    setStatus("MENEKAN MASUKKAN - MENUNGGU PROSES MESIN")
+    if not clickConvertButton(ui.masuk) then
+        finish("TOMBOL MASUKKAN GAGAL DIKLIK")
+        return false
     end
 
-    -- Server mengakumulasi Gold_Mesin setelah Masukkan. Konfirmasi hanya dari
-    -- saldo mesin bertambah atau isi tas benar-benar berkurang.
+    -- The server conversion has a 4.5-second processing window. Poll longer
+    -- for replication, but never infer success from a successful click alone.
     local deposited = false
     local lastGold = beforeGold
     local verifyStarted = os.clock()
-    while alive() and convertEnabled and os.clock() - verifyStarted < 20 do
-        task.wait(0.25)
+    while alive() and convertEnabled and os.clock() - verifyStarted < 30 do
+        task.wait(0.35)
         ui = getConvertUI() or ui
         local currentGold = readGold(ui)
         local currentTotal = getConvertTotal()
@@ -983,30 +976,21 @@ local function runAutoConvert()
     end
 
     if not deposited then
-        finish("MASUKKAN TIDAK TERKONFIRMASI - KLAIM DITAHAN")
+        finish("MASUKKAN DIKLIK - SERVER BELUM MENGUBAH STOK/SALDO")
         return false
     end
 
-    -- Pastikan ada saldo yang bisa diklaim; jangan menekan Klaim hanya karena
-    -- tombol aktif atau teksnya berubah.
-    if lastGold <= beforeGold and readGold(ui) <= beforeGold then
-        finish("SALDO MESIN BELUM BERTAMBAH - KLAIM DITAHAN")
+    -- Only claim after a verified deposit; use the game's GUI handler too.
+    setStatus("SETORAN TERVERIFIKASI - MENEKAN KLAIM")
+    ui = getConvertUI() or ui
+    if not clickConvertButton(ui.klaim) then
+        finish("SETORAN MASUK - TOMBOL KLAIM GAGAL")
         return false
-    end
-
-    setStatus("SETORAN TERVERIFIKASI - KLAIM GOLD")
-    local claimOK, claimResult = invokeConvertRemote("Klaim")
-    if not claimOK then
-        ui = getConvertUI() or ui
-        if not clickConvertButton(ui and ui.klaim) then
-            finish("SETORAN MASUK, KLAIM GAGAL: " .. tostring(claimResult))
-            return false
-        end
     end
 
     local claimStarted = os.clock()
-    while alive() and convertEnabled and os.clock() - claimStarted < 15 do
-        task.wait(0.25)
+    while alive() and convertEnabled and os.clock() - claimStarted < 20 do
+        task.wait(0.35)
         local currentTotal = getConvertTotal()
         local currentGold = readGold(getConvertUI() or ui)
         if (beforeTotal and currentTotal and currentTotal < beforeTotal)
@@ -1017,7 +1001,7 @@ local function runAutoConvert()
         end
     end
 
-    finish("SETORAN MASUK - STATUS KLAIM BELUM TERKONFIRMASI")
+    finish("SETORAN MASUK - MENUNGGU KONFIRMASI KLAIM")
     return false
 end
 -- AUTO CONVERT berjalan independen dari AUTO FARM.
