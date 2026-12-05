@@ -584,8 +584,13 @@ end
 
 -- Baca jumlah item dari Tool inventory; kristal es ikut memenuhi ambang 2.000.
 local function getInventoryStackCount(matchNames)
+    -- Hitung stack Kristal Es hanya dari field stack yang eksplisit.
+    -- Jangan membaca Total/Value generik: pada Tool game field tersebut
+    -- dapat berisi metadata, bukan kuantitas inventory.
     local total, foundAny = 0, false
     local containers = {backpack, player.Character}
+    local countKeys = {"Amount", "Jumlah", "Count", "Stack", "Quantity"}
+
     for _, container in ipairs(containers) do
         if container then
             for _, tool in ipairs(container:GetChildren()) do
@@ -598,49 +603,67 @@ local function getInventoryStackCount(matchNames)
                             break
                         end
                     end
+
                     if matched then
-                        local best = parseStackNumber(tool.Name)
-                        for _, attributeName in ipairs({
-                            "Amount", "Jumlah", "Count", "Stack", "Quantity",
-                            "JumlahKotoran", "Kotoran", "Total", "Value"
-                        }) do
-                            local value = parseStackNumber(tool:GetAttribute(attributeName))
-                            if value and (not best or value > best) then best = value end
+                        local best
+                        for _, key in ipairs(countKeys) do
+                            local value = tool:GetAttribute(key)
+                            if typeof(value) == "number" and value >= 0 then
+                                if not best or value > best then best = value end
+                            end
                         end
+
                         for _, object in ipairs(tool:GetDescendants()) do
-                            if object:IsA("IntValue") or object:IsA("NumberValue") then
-                                local lowerName = object.Name:lower()
-                                if lowerName:find("jumlah",1,true) or lowerName:find("count",1,true)
-                                    or lowerName:find("amount",1,true) or lowerName:find("stack",1,true)
-                                    or lowerName:find("quantity",1,true) or lowerName:find("value",1,true) then
-                                    local value = parseStackNumber(object.Value)
-                                    if value and (not best or value > best) then best = value end
+                            local objectName = (object.Name or ""):lower()
+                            if (object:IsA("IntValue") or object:IsA("NumberValue"))
+                                and (objectName == "amount" or objectName == "jumlah"
+                                    or objectName == "count" or objectName == "stack"
+                                    or objectName == "quantity") then
+                                local value = tonumber(object.Value)
+                                if value and value >= 0 and (not best or value > best) then
+                                    best = value
+                                end
+                            elseif object:IsA("TextLabel") or object:IsA("TextButton") then
+                                local labelText = (object.Text or ""):lower()
+                                for _, name in ipairs(matchNames) do
+                                    if labelText:find(name, 1, true) then
+                                        local value = tonumber(labelText:match("[x×]%s*(%d+)"))
+                                            or tonumber(labelText:match("(%d+)%s*[x×]"))
+                                        if value and (not best or value > best) then best = value end
+                                        break
+                                    end
                                 end
                             end
                         end
-                        if best then total += best; foundAny = true
-                        else total += 1; foundAny = true end
+
+                        if best then
+                            total += best
+                            foundAny = true
+                        end
                     end
                 end
             end
         end
     end
+
     if foundAny then return total end
 
-    -- Inventory hotbar may expose stack text (for example "Kristal Es x16").
+    -- Fallback hanya pada label UI yang menyebut nama item sekaligus
+    -- menampilkan format stack xN / Nx. Tidak ada tebakan +1.
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object:IsA("TextLabel") or object:IsA("TextButton") then
             local text = (object.Text or ""):lower()
-            local label = (object.Name or ""):lower()
             for _, name in ipairs(matchNames) do
-                if text:find(name,1,true) or label:find(name,1,true) then
-                    local value = parseStackNumber(text)
+                if text:find(name, 1, true) then
+                    local value = tonumber(text:match("[x×]%s*(%d+)"))
+                        or tonumber(text:match("(%d+)%s*[x×]"))
                     if value then return value end
                 end
             end
         end
     end
-    return nil
+
+    return 0
 end
 
 local function getConvertTotal()
