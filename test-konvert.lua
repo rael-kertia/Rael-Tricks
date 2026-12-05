@@ -520,53 +520,12 @@ local function parseStackNumber(value)
 end
 
 local function getManureCount()
-    -- Prioritas: stack Tool yang benar-benar bernama Kotoran.
-    -- Jangan membaca atribut generik "Value/Total" atau angka acak dari
-    -- descendant Tool; keduanya bisa berisi ID/metadata, bukan jumlah item.
-    local tools = findManureTools()
-    local total, foundAny = 0, false
-    local countKeys = {"Amount", "Jumlah", "Count", "Stack", "Quantity", "JumlahKotoran"}
-
-    for _, tool in ipairs(tools) do
-        local best
-        for _, key in ipairs(countKeys) do
-            local value = tool:GetAttribute(key)
-            if typeof(value) == "number" and value >= 0 then
-                if not best or value > best then best = value end
-            end
-        end
-
-        for _, object in ipairs(tool:GetDescendants()) do
-            local name = (object.Name or ""):lower()
-            if (object:IsA("IntValue") or object:IsA("NumberValue"))
-                and (name == "amount" or name == "jumlah" or name == "count"
-                    or name == "stack" or name == "quantity" or name == "jumlahkotoran") then
-                local value = tonumber(object.Value)
-                if value and value >= 0 and (not best or value > best) then best = value end
-            elseif object:IsA("TextLabel") or object:IsA("TextButton") then
-                local text = (object.Text or ""):lower()
-                if text:find("kotoran", 1, true) then
-                    local value = tonumber(text:match("[x×]%s*(%d+)"))
-                        or tonumber(text:match("(%d+)%s*[x×]"))
-                    if value and (not best or value > best) then best = value end
-                end
-            end
-        end
-
-        if best then
-            total += best
-            foundAny = true
-        end
-    end
-    if foundAny then return total end
-
-    -- Fallback hanya dari label inventory yang secara eksplisit menyebut
-    -- Kotoran dan menampilkan format stack xN / Nx.
+    -- Sumber utama harus angka stack yang ditampilkan inventory UI.
+    -- Attribute Tool seperti Count/Amount bisa berupa metadata internal.
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object:IsA("TextLabel") or object:IsA("TextButton") then
             local text = (object.Text or ""):lower()
-            local name = (object.Name or ""):lower()
-            if text:find("kotoran", 1, true) or name:find("kotoran", 1, true) then
+            if text:find("kotoran", 1, true) then
                 local value = tonumber(text:match("[x×]%s*(%d+)"))
                     or tonumber(text:match("(%d+)%s*[x×]"))
                 if value then return value end
@@ -574,7 +533,21 @@ local function getManureCount()
         end
     end
 
-    -- Tidak terbaca harus nil, bukan mengarang angka dari Value/ID lain.
+    -- Jika UI memisahkan nama dan angka, cari angka hanya di slot inventory
+    -- yang memuat nama Kotoran. Jangan membaca atribut generik Tool.
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("GuiObject") then
+            local name = (object.Name or ""):lower()
+            if name:find("kotoran", 1, true) then
+                for _, child in ipairs(object:GetDescendants()) do
+                    if child:IsA("TextLabel") or child:IsA("TextButton") then
+                        local value = tonumber((child.Text or ""):match("(%d+)"))
+                        if value then return value end
+                    end
+                end
+            end
+        end
+    end
     return nil
 end
 local function isManureFull()
