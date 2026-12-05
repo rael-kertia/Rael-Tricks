@@ -13,6 +13,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local PathfindingService = game:GetService("PathfindingService")
+local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
@@ -293,9 +294,48 @@ end
 
 -- FARM menggunakan pathfinding adaptif: deteksi macet, lalu hitung ulang rute.
 -- Aktifkan sprint melalui kontrol asli game (Shift / tombol Sprint UI).
+-- Kunci FOV kamera ke nilai sebelum sprint agar efek zoom-out sprint tidak berjalan.
+local sprintFovConnection = nil
+local sprintFovCamera = nil
+local sprintFovValue = nil
+
+local function setSprintCameraZoomDisabled(disabled)
+    if disabled then
+        if sprintFovConnection then return end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        sprintFovCamera = camera
+        sprintFovValue = camera.FieldOfView
+        sprintFovConnection = RunService.RenderStepped:Connect(function()
+            if not alive() then return end
+            local currentCamera = workspace.CurrentCamera
+            if currentCamera then
+                if currentCamera ~= sprintFovCamera then
+                    sprintFovCamera = currentCamera
+                    sprintFovValue = currentCamera.FieldOfView
+                end
+                if math.abs(currentCamera.FieldOfView - sprintFovValue) > 0.05 then
+                    currentCamera.FieldOfView = sprintFovValue
+                end
+            end
+        end)
+    else
+        if sprintFovConnection then
+            sprintFovConnection:Disconnect()
+            sprintFovConnection = nil
+        end
+        if sprintFovCamera and sprintFovCamera.Parent and sprintFovValue then
+            sprintFovCamera.FieldOfView = sprintFovValue
+        end
+        sprintFovCamera = nil
+        sprintFovValue = nil
+    end
+end
+
 local function setOriginalSprint(enabled, token)
     local keyCode = 0x10 -- LeftShift, input sprint Roblox yang umum
     if enabled then
+        setSprintCameraZoomDisabled(true)
         if typeof(keypress) == "function" and typeof(keyrelease) == "function" then
             local ok = pcall(function() keypress(keyCode) end)
             if ok then return "SHIFT" end
@@ -318,6 +358,7 @@ local function setOriginalSprint(enabled, token)
             end
         end
     else
+        setSprintCameraZoomDisabled(false)
         if token == "SHIFT" and typeof(keyrelease) == "function" then
             pcall(function() keyrelease(keyCode) end)
             return true
