@@ -892,23 +892,32 @@ local function invokeConvertRemote(remoteName)
 end
 local function closeConvertMachine(panel)
     if not panel then return false end
+    local screenGui = panel:FindFirstAncestorWhichIsA("ScreenGui")
+    local function isClosed()
+        if not panel.Parent then return true end
+        if panel:IsA("GuiObject") and not panel.Visible then return true end
+        if screenGui and not screenGui.Enabled then return true end
+        return false
+    end
+    if isClosed() then return true end
+
+    local searchRoot = screenGui or panel
     local closeButton
-    for _, object in ipairs(panel:GetDescendants()) do
+    for _, object in ipairs(searchRoot:GetDescendants()) do
         if object:IsA("GuiButton") then
             local name=(object.Name or ""):lower()
             if name=="x" or name:find("close",1,true) or name:find("exit",1,true) or name:find("tutup",1,true) then
-                closeButton=object; break
+                closeButton=object
+                break
             end
         end
     end
     if not closeButton or not clickConvertButton(closeButton) then return false end
+
     local started=os.clock()
     while os.clock()-started<4 do
         task.wait(0.15)
-        if not panel.Parent then return true end
-        if panel:IsA("GuiObject") and not panel.Visible then return true end
-        local gui=panel:FindFirstAncestorWhichIsA("ScreenGui")
-        if gui and not gui.Enabled then return true end
+        if isClosed() then return true end
     end
     return false
 end
