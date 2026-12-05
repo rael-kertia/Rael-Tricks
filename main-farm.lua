@@ -260,14 +260,35 @@ local function activatePrompt(prompt)
     return ok
 end
 
-local function teleportNear(position, distance)
-    if not alive() then return false end
+local function teleportNear(position, distance, prompt)
+    if not alive() or not position then return false end
     local root = getRoot()
-    if not root or not position then return false end
-    local target = position + Vector3.new(0, 1.5, distance or 2)
-    root.CFrame = CFrame.lookAt(target, position)
-    task.wait(0.35)
-    return alive()
+    if not root then return false end
+
+    local approach = position + Vector3.new(0, 2, 0)
+    if prompt and prompt.Parent then
+        local parent = prompt.Parent
+        local frame
+        if parent:IsA("Attachment") then
+            frame = parent.WorldCFrame
+        elseif parent:IsA("BasePart") then
+            frame = parent.CFrame
+        else
+            local part = parent:FindFirstAncestorWhichIsA("BasePart")
+                or parent:FindFirstChildWhichIsA("BasePart", true)
+            if part then frame = part.CFrame end
+        end
+        if frame then
+            local offset = math.max(3, math.min((prompt.MaxActivationDistance or 10) * 0.55, 7))
+            approach = frame.Position + frame.LookVector * offset + Vector3.new(0, 2, 0)
+        end
+    end
+
+    root.CFrame = CFrame.lookAt(approach, position)
+    task.wait(0.6)
+    root = getRoot()
+    if not root then return false end
+    return alive() and (root.Position - position).Magnitude <= math.max(12, (prompt and prompt.MaxActivationDistance or 10) + 4)
 end
 
 -- FARM menggunakan pathfinding adaptif: deteksi macet, lalu hitung ulang rute.
@@ -905,48 +926,58 @@ local function runAutoConvert()
     setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?")
         .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
 
-    -- Reuse panel if open; otherwise open it through the game's prompt.
-    local ui = getConvertUI()
-    if not (ui and ui.masuk and ui.klaim) then
-        local prompt = getNearestConvertPrompt()
-        if not prompt then
-            finish("MESIN CONVERT TIDAK DITEMUKAN")
-            return false
-        end
+    -- Always approach the real machine prompt first. Do not treat a cached
+    -- ConvertUI instance as proof that the player is at the machine.
+    local prompt = getNearestConvertPrompt()
+    if not prompt then
+        finish("MESIN/PROMPT CONVERT TIDAK DITEMUKAN")
+        return false
+    end
 
-        local position = getPosition(prompt)
-        if not position or not teleportNear(position, 2) then
-            finish("GAGAL MENUJU MESIN")
-            return false
-        end
+    local position = getPosition(prompt)
+    if not position then
+        finish("POSISI PROMPT CONVERT TIDAK TERBACA")
+        return false
+    end
+
+    setStatus("MENUJU MESIN CONVERT")
+    if not teleportNear(position, 2, prompt) then
+        finish("GAGAL MENCAPAI JARAK MESIN")
+        return false
+    end
+
+    if not alive() or not convertEnabled then
+        finish("CONVERT DIBATALKAN")
+        return false
+    end
+
+    -- Trigger only after confirming the character is close enough.
+    local root = getRoot()
+    local distance = root and (root.Position - position).Magnitude or math.huge
+    if distance > math.max(12, (prompt.MaxActivationDistance or 10) + 4) then
+        finish("POSISI MASIH JAUH DARI PROMPT: " .. math.floor(distance))
+        return false
+    end
+
+    setStatus("DI MESIN - MEMBUKA PANEL")
+    if not activatePrompt(prompt) then
+        finish("PROMPT CONVERT GAGAL DIPICU")
+        return false
+    end
+
+    local ui
+    local openedAt = os.clock()
+    repeat
+        task.wait(0.25)
         if not alive() or not convertEnabled then
             finish("CONVERT DIBATALKAN")
             return false
         end
+        ui = getConvertUI()
+    until (ui and ui.masuk and ui.klaim) or os.clock() - openedAt > 12
 
-        if not activatePrompt(prompt) then
-            finish("GAGAL MEMBUKA MESIN")
-            return false
-        end
-
-        local openedAt = os.clock()
-        repeat
-            task.wait(0.25)
-            if not alive() or not convertEnabled then
-                finish("CONVERT DIBATALKAN")
-                return false
-            end
-            ui = getConvertUI()
-        until (ui and ui.masuk and ui.klaim) or os.clock() - openedAt > 12
-
-        if not (ui and ui.masuk and ui.klaim) then
-            finish("PROMPT DIPICU, TAPI PANEL MESIN TIDAK TERBUKA")
-            return false
-        end
-    end
-
-    if not ui or not ui.masuk or not ui.klaim then
-        finish("UI CONVERT TIDAK TERDETEKSI")
+    if not (ui and ui.masuk and ui.klaim) then
+        finish("SUDAH DI MESIN, TAPI PANEL TIDAK TERBUKA")
         return false
     end
 
