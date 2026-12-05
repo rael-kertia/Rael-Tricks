@@ -666,11 +666,16 @@ local function getInventoryStackCount(matchNames)
     return 0
 end
 
-local function getConvertTotal()
+local function getConvertBreakdown()
     local manure = getManureCount()
-    if manure == nil then return nil end
+    if manure == nil then return nil, nil, nil end
     local ice = getInventoryStackCount({"kristal es", "kristales", "ice crystal"}) or 0
-    return manure + ice
+    return manure, ice, manure + ice
+end
+
+local function getConvertTotal()
+    local _, _, total = getConvertBreakdown()
+    return total
 end
 
 local function getConvertReadiness()
@@ -914,7 +919,7 @@ local function runAutoConvert()
     end
 
     local initialTotal = getConvertTotal()
-    setStatus("TOTAL TAS " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
+    local manureNow, iceNow = getConvertBreakdown()\n    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
 
     -- Reuse panel yang sedang terbuka; buka hanya jika belum ada.
     local ui = getConvertUI()
@@ -1383,7 +1388,7 @@ task.spawn(function()
         -- Hentikan pickup ketika gabungan kotoran + kristal es sudah mencapai 2.000.
         local convertTotal = getConvertTotal()
         if convertTotal and convertTotal >= CONVERT_LIMIT then
-            setStatus("FARM JEDA - TOTAL TAS " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
+            local manureNow, iceNow = getConvertBreakdown()\n            setStatus("FARM JEDA - K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
             continue
         end
 
