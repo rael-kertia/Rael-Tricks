@@ -679,19 +679,8 @@ local function getConvertReadiness()
         return false, "MUATAN TRAKTOR HARUS KOSONG"
     end
 
-    local replicatedStorage = game:GetService("ReplicatedStorage")
-    local market = replicatedStorage:FindFirstChild("BursaGold", true)
-    if not market then return false, "DATA BURSA GOLD TIDAK DITEMUKAN" end
-    local change = tonumber(market:GetAttribute("Ubah"))
-    if change == nil then
-        local value = market:FindFirstChild("Ubah", true)
-        if value and (value:IsA("NumberValue") or value:IsA("IntValue")) then
-            change = tonumber(value.Value)
-        end
-    end
-    if change == nil then return false, "PERUBAHAN KURS BELUM TERBACA" end
-    if change <= 0.0005 then return false, "MENUNGGU TREN HIJAU" end
-    return true, "SIAP - TOTAL TAS " .. tostring(combinedBag) .. " | KURS HIJAU"
+    -- Konversi tidak bergantung pada tren BursaGold: stabil, turun, atau naik tetap diproses.
+    return true, "SIAP - TOTAL TAS " .. tostring(combinedBag)
 end
 
 local function getConvertUI()
@@ -1348,6 +1337,13 @@ task.spawn(function()
         task.wait(0.35)
 
         if not farmEnabled or farmBusy or actionBusy then
+            continue
+        end
+
+        -- Hentikan pickup ketika gabungan kotoran + kristal es sudah mencapai 2.000.
+        local convertTotal = getConvertTotal()
+        if convertTotal and convertTotal >= CONVERT_LIMIT then
+            setStatus("FARM JEDA - TOTAL TAS " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
             continue
         end
 
