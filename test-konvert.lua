@@ -520,118 +520,63 @@ local function parseStackNumber(value)
 end
 
 local function getManureCount()
+    -- Prioritas: stack Tool yang benar-benar bernama Kotoran.
+    -- Jangan membaca atribut generik "Value/Total" atau angka acak dari
+    -- descendant Tool; keduanya bisa berisi ID/metadata, bukan jumlah item.
     local tools = findManureTools()
-    local attributeNames = {
-        "Amount", "Jumlah", "Count", "Stack", "Quantity",
-        "JumlahKotoran", "Kotoran", "Total", "Value"
-    }
-    local valueNameMatches = {
-        "jumlah", "count", "amount", "stack", "quantity", "total", "value", "kotoran"
-    }
-    local total = 0
-    local foundAny = false
+    local total, foundAny = 0, false
+    local countKeys = {"Amount", "Jumlah", "Count", "Stack", "Quantity", "JumlahKotoran"}
 
     for _, tool in ipairs(tools) do
-        local bestForTool
-        for _, attributeName in ipairs(attributeNames) do
-            local value = parseStackNumber(tool:GetAttribute(attributeName))
-            if value and (not bestForTool or value > bestForTool) then
-                bestForTool = value
+        local best
+        for _, key in ipairs(countKeys) do
+            local value = tool:GetAttribute(key)
+            if typeof(value) == "number" and value >= 0 then
+                if not best or value > best then best = value end
             end
         end
 
         for _, object in ipairs(tool:GetDescendants()) do
-            if object:IsA("IntValue") or object:IsA("NumberValue") then
-                local lowerName = object.Name:lower()
-                for _, match in ipairs(valueNameMatches) do
-                    if lowerName:find(match, 1, true) then
-                        local value = parseStackNumber(object.Value)
-                        if value and (not bestForTool or value > bestForTool) then
-                            bestForTool = value
-                        end
-                        break
-                    end
-                end
+            local name = (object.Name or ""):lower()
+            if (object:IsA("IntValue") or object:IsA("NumberValue"))
+                and (name == "amount" or name == "jumlah" or name == "count"
+                    or name == "stack" or name == "quantity" or name == "jumlahkotoran") then
+                local value = tonumber(object.Value)
+                if value and value >= 0 and (not best or value > best) then best = value end
             elseif object:IsA("TextLabel") or object:IsA("TextButton") then
-                local lowerName = object.Name:lower()
-                local lowerText = (object.Text or ""):lower()
-                if lowerName:find("jumlah", 1, true)
-                    or lowerName:find("count", 1, true)
-                    or lowerName:find("amount", 1, true)
-                    or lowerText:find("kotoran", 1, true) then
-                    local value = parseStackNumber(object.Text)
-                    if value and (not bestForTool or value > bestForTool) then
-                        bestForTool = value
-                    end
+                local text = (object.Text or ""):lower()
+                if text:find("kotoran", 1, true) then
+                    local value = tonumber(text:match("[x×]%s*(%d+)"))
+                        or tonumber(text:match("(%d+)%s*[x×]"))
+                    if value and (not best or value > best) then best = value end
                 end
             end
         end
 
-        local fromName = parseStackNumber(tool.Name)
-        if fromName and (not bestForTool or fromName > bestForTool) then
-            bestForTool = fromName
-        end
-        local ok, tooltip = pcall(function() return tool.ToolTip end)
-        if ok then
-            local fromTooltip = parseStackNumber(tooltip)
-            if fromTooltip and (not bestForTool or fromTooltip > bestForTool) then
-                bestForTool = fromTooltip
-            end
-        end
-
-        if bestForTool then
-            total += bestForTool
+        if best then
+            total += best
             foundAny = true
         end
     end
-
     if foundAny then return total end
 
-    -- Some versions store the stack counter on the player/backpack rather than the Tool.
-    for _, container in ipairs({backpack, player}) do
-        for _, attributeName in ipairs(attributeNames) do
-            local value = parseStackNumber(container:GetAttribute(attributeName))
-            if value and (not total or value > total) then
-                total = value
-                foundAny = true
-            end
-        end
-        for _, object in ipairs(container:GetDescendants()) do
-            if object:IsA("IntValue") or object:IsA("NumberValue") then
-                local lowerName = object.Name:lower()
-                if lowerName:find("kotoran", 1, true)
-                    or lowerName:find("jumlah", 1, true)
-                    or lowerName:find("count", 1, true)
-                    or lowerName:find("amount", 1, true)
-                    or lowerName:find("stack", 1, true) then
-                    local value = parseStackNumber(object.Value)
-                    if value and (not total or value > total) then
-                        total = value
-                        foundAny = true
-                    end
-                end
-            end
-        end
-    end
-    if foundAny then return total end
-
-    -- Fallback: look for an inventory counter explicitly labelled as manure.
+    -- Fallback hanya dari label inventory yang secara eksplisit menyebut
+    -- Kotoran dan menampilkan format stack xN / Nx.
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object:IsA("TextLabel") or object:IsA("TextButton") then
-            local label = (object.Name or ""):lower()
-            local content = (object.Text or ""):lower()
-            if (label:find("kotoran", 1, true) or content:find("kotoran", 1, true))
-                and (label:find("jumlah", 1, true)
-                    or label:find("count", 1, true)
-                    or label:find("amount", 1, true)
-                    or content:find("%d", 1)) then
-                local value = parseStackNumber(object.Text)
+            local text = (object.Text or ""):lower()
+            local name = (object.Name or ""):lower()
+            if text:find("kotoran", 1, true) or name:find("kotoran", 1, true) then
+                local value = tonumber(text:match("[x×]%s*(%d+)"))
+                    or tonumber(text:match("(%d+)%s*[x×]"))
                 if value then return value end
             end
         end
     end
-end
 
+    -- Tidak terbaca harus nil, bukan mengarang angka dari Value/ID lain.
+    return nil
+end
 local function isManureFull()
     local count = getManureCount()
     return count ~= nil and count >= CONVERT_LIMIT
