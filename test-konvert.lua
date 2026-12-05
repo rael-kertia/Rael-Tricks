@@ -892,7 +892,8 @@ local function runAutoConvert()
     end
 
     local initialTotal = getConvertTotal()
-    local manureNow, iceNow = getConvertBreakdown()\n    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
+    local manureNow, iceNow = getConvertBreakdown()
+    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
 
     -- Reuse panel yang sedang terbuka; buka hanya jika belum ada.
     local ui = getConvertUI()
@@ -1361,7 +1362,8 @@ task.spawn(function()
         -- Hentikan pickup ketika gabungan kotoran + kristal es sudah mencapai 2.000.
         local convertTotal = getConvertTotal()
         if convertTotal and convertTotal >= CONVERT_LIMIT then
-            local manureNow, iceNow = getConvertBreakdown()\n            setStatus("FARM JEDA - K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
+            local manureNow, iceNow = getConvertBreakdown()
+            setStatus("FARM JEDA - K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
             continue
         end
 
