@@ -10,6 +10,7 @@
 ]]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local PathfindingService = game:GetService("PathfindingService")
 local VirtualUser = game:GetService("VirtualUser")
@@ -270,7 +271,41 @@ local function teleportNear(position, distance)
 end
 
 -- FARM menggunakan pathfinding adaptif: deteksi macet, lalu hitung ulang rute.
-local function pathfindTo(position, prompt)
+-- Aktifkan sprint melalui kontrol asli game (Shift / tombol Sprint UI).
+local function setOriginalSprint(enabled)
+    local keyCode = 0x10 -- LeftShift, input sprint Roblox yang umum
+    if enabled then
+        if typeof(keypress) == "function" then
+            pcall(function() keypress(keyCode) end)
+            return "SHIFT"
+        end
+
+        -- Mobile: cari tombol sprint milik game, bukan membuat kontrol baru.
+        for _, object in ipairs(playerGui:GetDescendants()) do
+            if object:IsA("GuiButton") then
+                local name = (object.Name or ""):lower()
+                local label = ""
+                if object:IsA("TextButton") then label = (object.Text or ""):lower() end
+                if name == "sprint" or name:find("sprint", 1, true)
+                    or label == "sprint" or label:find("sprint", 1, true)
+                    or name == "lari" or label == "lari" then
+                    if object.Visible and object.Active and typeof(firesignal) == "function" then
+                        local ok = pcall(function() firesignal(object.MouseButton1Click) end)
+                        if ok then return object end
+                    end
+                end
+            end
+        end
+    else
+        if typeof(keyrelease) == "function" then
+            pcall(function() keyrelease(keyCode) end)
+            return true
+        end
+    end
+    return nil
+end
+
+local function pathfindToCore(position, prompt)
     if not alive() or not farmEnabled or not position then return false end
 
     local character = player.Character
@@ -437,6 +472,17 @@ local function pathfindTo(position, prompt)
     end
 
     return false
+end
+
+local function pathfindTo(position, prompt)
+    local sprintToken = setOriginalSprint(true)
+    local ok, result = pcall(pathfindToCore, position, prompt)
+    setOriginalSprint(false)
+    if not ok then
+        setStatus("PATHFIND ERROR: " .. tostring(result))
+        return false
+    end
+    return result
 end
 -- ==========================================
 -- AUTO CONVERT KOTORAN 2000 + KLAIM GOLD
@@ -758,23 +804,22 @@ local function clickConvertButton(button)
     end
     if not button.Visible or not button.Active then return false end
 
-    -- Prefer the button's real Activated signal. Do not report success merely
-    -- because firesignal exists: it must actually receive a valid signal.
+    -- UI game ini mengikat aksi tombol melalui MouseButton1Click.
+    -- Jangan mendahulukan Activated: event itu bisa terpanggil tanpa
+    -- menjalankan handler transaksi yang dipakai game.
     if typeof(firesignal) == "function" then
-        local okActivated = pcall(function()
-            firesignal(button.Activated)
-        end)
-        if okActivated then return true end
-
         local okMouse = pcall(function()
             firesignal(button.MouseButton1Click)
         end)
         if okMouse then return true end
+
+        local okActivated = pcall(function()
+            firesignal(button.Activated)
+        end)
+        if okActivated then return true end
     end
 
-    local ok = pcall(function()
-        button:Activate()
-    end)
+    local ok = pcall(function() button:Activate() end)
     return ok
 end
 
@@ -830,8 +875,40 @@ local function getNearestConvertPrompt()
     return best
 end
 local function readGold(ui)
+    local attribute = tonumber(player:GetAttribute("Gold_Mesin"))
+    if attribute then return attribute end
+
+    local valueObject = player:FindFirstChild("Gold_Mesin", true)
+    if valueObject and (valueObject:IsA("IntValue") or valueObject:IsA("NumberValue")) then
+        return tonumber(valueObject.Value) or 0
+    end
+
     if not ui or not ui.gold then return 0 end
-    return tonumber((tostring(ui.gold.Text or ""):gsub(",", ".")):match("[%d%.]+")) or 0
+    local raw = tostring(ui.gold.Text or ""):gsub(",", ".")
+    return tonumber(raw:match("[%d%.]+")) or 0
+end
+
+local function getConvertRemote(remoteName)
+    local nk = ReplicatedStorage:FindFirstChild("NKSystem")
+    local packages = nk and nk:FindFirstChild("Packages")
+    local knit = packages and packages:FindFirstChild("Knit")
+    local services = knit and knit:FindFirstChild("Services")
+    local service = services and services:FindFirstChild("ConvertService")
+    local rf = service and service:FindFirstChild("RF")
+    local remote = rf and rf:FindFirstChild(remoteName)
+    if remote and remote:IsA("RemoteFunction") then return remote end
+    return nil
+end
+
+local function invokeConvertRemote(remoteName)
+    local remote = getConvertRemote(remoteName)
+    if not remote then return false, "REMOTE_" .. remoteName .. "_TIDAK_DITEMUKAN" end
+
+    local ok, result = pcall(function()
+        return remote:InvokeServer()
+    end)
+    if not ok then return false, tostring(result) end
+    return true, result
 end
 local function closeConvertMachine(panel)
     if not panel then return end
@@ -863,10 +940,11 @@ local function runAutoConvert()
         finish(reason)
         return false
     end
-    local initialCount = getConvertTotal()
-    setStatus("TOTAL TAS " .. tostring(initialCount or "?") .. " - CEK MESIN")
 
-    -- Pakai panel yang sudah terbuka; buka mesin hanya jika panel belum ada.
+    local initialTotal = getConvertTotal()
+    setStatus("TOTAL TAS " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
+
+    -- Reuse panel yang sedang terbuka; buka hanya jika belum ada.
     local ui = getConvertUI()
     if not (ui and ui.masuk and ui.klaim) then
         local prompt = getNearestConvertPrompt()
@@ -890,7 +968,7 @@ local function runAutoConvert()
             return false
         end
 
-        local started = os.clock()
+        local openedAt = os.clock()
         repeat
             task.wait(0.25)
             if not alive() or not convertEnabled then
@@ -898,7 +976,7 @@ local function runAutoConvert()
                 return false
             end
             ui = getConvertUI()
-        until (ui and ui.masuk and ui.klaim) or os.clock() - started > 12
+        until (ui and ui.masuk and ui.klaim) or os.clock() - openedAt > 12
     end
 
     if not ui or not ui.masuk or not ui.klaim then
@@ -906,54 +984,44 @@ local function runAutoConvert()
         return false
     end
 
-    local beforeGold = readGold(ui)
-    local beforeStatus = ui.status and tostring(ui.status.Text or "") or ""
-    local beforeMasukText = getGuiObjectText(ui.masuk)
-    local beforeMasukActive = ui.masuk.Active
-    local beforeKlaimText = getGuiObjectText(ui.klaim)
-    local beforeKlaimActive = ui.klaim.Active
-    local beforeKlaimVisible = ui.klaim.Visible
-
     local stillReady, latestReason = getConvertReadiness()
     if not stillReady then
         finish(latestReason)
         return false
     end
 
-    setStatus("MEMASUKKAN KOTORAN")
-    if not clickConvertButton(ui.masuk) then
-        finish("TOMBOL MASUK TIDAK AKTIF / GAGAL")
-        return false
+    -- Simpan baseline sebelum transaksi. Tombol Klaim yang aktif dari saldo
+    -- lama tidak boleh dianggap sebagai bukti bahwa Masukkan berhasil.
+    local beforeTotal = getConvertTotal()
+    local beforeGold = readGold(ui)
+
+    setStatus("MASUKKAN KOTORAN - MENUNGGU KONFIRMASI SERVER")
+    local remoteOK, remoteResult = invokeConvertRemote("Masukkan")
+
+    if not remoteOK then
+        -- Fallback UI hanya bila RemoteFunction tidak tersedia/gagal dipanggil.
+        -- Event yang terpanggil tetap belum dianggap transaksi berhasil.
+        if not clickConvertButton(ui.masuk) then
+            finish("MASUKKAN GAGAL: " .. tostring(remoteResult))
+            return false
+        end
     end
 
-    -- Klaim sering terlihat/aktif sejak awal. Itu bukan bukti proses selesai.
-    -- Tunggu perubahan nyata pada status, saldo, atau state tombol UI.
-    started = os.clock()
-    local processObserved = false
-    while alive() and convertEnabled and os.clock() - started < 45 do
-        task.wait(0.35)
-        ui = getConvertUI()
-        if not ui or not ui.masuk or not ui.klaim then break end
+    -- Server mengakumulasi Gold_Mesin setelah Masukkan. Konfirmasi hanya dari
+    -- saldo mesin bertambah atau isi tas benar-benar berkurang.
+    local deposited = false
+    local lastGold = beforeGold
+    local verifyStarted = os.clock()
+    while alive() and convertEnabled and os.clock() - verifyStarted < 20 do
+        task.wait(0.25)
+        ui = getConvertUI() or ui
+        local currentGold = readGold(ui)
+        local currentTotal = getConvertTotal()
 
-        local status = ui.status and tostring(ui.status.Text or "") or ""
-        local statusLower = status:lower()
-        local goldNow = readGold(ui)
-        local masukText = getGuiObjectText(ui.masuk)
-        local klaimText = getGuiObjectText(ui.klaim)
-        local claimStateChanged = ui.klaim.Active ~= beforeKlaimActive
-            or ui.klaim.Visible ~= beforeKlaimVisible
-            or klaimText ~= beforeKlaimText
-        local masukStateChanged = ui.masuk.Active ~= beforeMasukActive
-            or masukText ~= beforeMasukText
-
-        if goldNow > beforeGold
-            or status ~= beforeStatus
-            or statusLower:find("selesai", 1, true)
-            or statusLower:find("berhasil", 1, true)
-            or statusLower:find("klaim", 1, true)
-            or claimStateChanged
-            or masukStateChanged then
-            processObserved = true
+        if currentGold > beforeGold
+            or (beforeTotal and currentTotal and currentTotal < beforeTotal) then
+            deposited = true
+            lastGold = currentGold
             break
         end
     end
@@ -962,45 +1030,45 @@ local function runAutoConvert()
         finish("CONVERT DIBATALKAN")
         return false
     end
-    if not processObserved then
-        finish("PROSES TIDAK BERUBAH - CEK STATUS MESIN")
+
+    if not deposited then
+        finish("MASUKKAN TIDAK TERKONFIRMASI - KLAIM DITAHAN")
         return false
     end
 
-    ui = getConvertUI()
-    if not ui or not ui.klaim then
-        finish("TOMBOL KLAIM TIDAK DITEMUKAN")
+    -- Pastikan ada saldo yang bisa diklaim; jangan menekan Klaim hanya karena
+    -- tombol aktif atau teksnya berubah.
+    if lastGold <= beforeGold and readGold(ui) <= beforeGold then
+        finish("SALDO MESIN BELUM BERTAMBAH - KLAIM DITAHAN")
         return false
     end
 
-    setStatus("MENGKLAIM GOLD")
-    if not clickConvertButton(ui.klaim) then
-        finish("KLAIM GOLD GAGAL")
-        return false
+    setStatus("SETORAN TERVERIFIKASI - KLAIM GOLD")
+    local claimOK, claimResult = invokeConvertRemote("Klaim")
+    if not claimOK then
+        ui = getConvertUI() or ui
+        if not clickConvertButton(ui and ui.klaim) then
+            finish("SETORAN MASUK, KLAIM GAGAL: " .. tostring(claimResult))
+            return false
+        end
     end
 
-    started = os.clock()
-    while alive() and convertEnabled and os.clock() - started < 15 do
-        task.wait(0.35)
-        local countNow = getConvertTotal()
-        local currentUI = getConvertUI()
-        local currentStatus = currentUI and currentUI.status
-            and tostring(currentUI.status.Text or ""):lower() or ""
-
-        if (initialCount and countNow and countNow < initialCount)
-            or (initialCount and countNow and countNow < CONVERT_LIMIT)
-            or currentStatus:find("berhasil", 1, true)
-            or currentStatus:find("diklaim", 1, true) then
-            closeConvertMachine(currentUI and currentUI.panel)
-            finish("CONVERT BERHASIL - TOTAL TAS TERPOTONG")
+    local claimStarted = os.clock()
+    while alive() and convertEnabled and os.clock() - claimStarted < 15 do
+        task.wait(0.25)
+        local currentTotal = getConvertTotal()
+        local currentGold = readGold(getConvertUI() or ui)
+        if (beforeTotal and currentTotal and currentTotal < beforeTotal)
+            or currentGold < lastGold then
+            closeConvertMachine((getConvertUI() or ui).panel)
+            finish("CONVERT BERHASIL - SETORAN & KLAIM TERVERIFIKASI")
             return true
         end
     end
 
-    finish("KLAIM BELUM TERKONFIRMASI")
+    finish("SETORAN MASUK - STATUS KLAIM BELUM TERKONFIRMASI")
     return false
 end
-
 -- AUTO CONVERT berjalan independen dari AUTO FARM.
 task.spawn(function()
     while alive() do
