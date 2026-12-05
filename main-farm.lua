@@ -541,8 +541,11 @@ local function parseStackNumber(value)
 end
 
 local function getManureCount()
-    -- Sumber utama harus angka stack yang ditampilkan inventory UI.
-    -- Attribute Tool seperti Count/Amount bisa berupa metadata internal.
+    -- Tool yang sudah tidak ada berarti inventory Kotoran kosong.
+    -- Jangan biarkan label hotbar lama mempertahankan angka setelah konversi.
+    if #findManureTools() == 0 then return 0 end
+
+    -- Jumlah stack dibaca dari UI inventory, bukan metadata Tool.
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object:IsA("TextLabel") or object:IsA("TextButton") then
             local text = (object.Text or ""):lower()
@@ -790,13 +793,10 @@ local function clickConvertButton(button)
     -- Jangan mendahulukan Activated: event itu bisa terpanggil tanpa
     -- menjalankan handler transaksi yang dipakai game.
     if typeof(firesignal) == "function" then
-        local mouseOK = pcall(function()
-            firesignal(button.MouseButton1Click)
-        end)
-        local activatedOK = pcall(function()
-            firesignal(button.Activated)
-        end)
-        if mouseOK or activatedOK then return true end
+        local ok = pcall(function() firesignal(button.Activated) end)
+        if ok then return true end
+        ok = pcall(function() firesignal(button.MouseButton1Click) end)
+        if ok then return true end
     end
 
     local ok = pcall(function() button:Activate() end)
@@ -891,165 +891,113 @@ local function invokeConvertRemote(remoteName)
     return true, result
 end
 local function closeConvertMachine(panel)
-    if not panel then return end
-    for _, o in ipairs(panel:GetDescendants()) do
-        if o:IsA("GuiButton") then
-            local n=o.Name:lower()
-            if n=="x" or n:find("close",1,true) or n:find("exit",1,true) or n:find("tutup",1,true) then clickConvertButton(o); return end
+    if not panel then return false end
+    local closeButton
+    for _, object in ipairs(panel:GetDescendants()) do
+        if object:IsA("GuiButton") then
+            local name=(object.Name or ""):lower()
+            if name=="x" or name:find("close",1,true) or name:find("exit",1,true) or name:find("tutup",1,true) then
+                closeButton=object; break
+            end
         end
     end
+    if not closeButton or not clickConvertButton(closeButton) then return false end
+    local started=os.clock()
+    while os.clock()-started<4 do
+        task.wait(0.15)
+        if not panel.Parent then return true end
+        if panel:IsA("GuiObject") and not panel.Visible then return true end
+        local gui=panel:FindFirstAncestorWhichIsA("ScreenGui")
+        if gui and not gui.Enabled then return true end
+    end
+    return false
 end
 local function runAutoConvert()
-    if converting or not alive() or not convertEnabled
-        or os.clock() - lastConvertAttempt < 10 then
-        return false
-    end
-
-    lastConvertAttempt = os.clock()
-    converting = true
-    actionBusy = true
-
+    if converting or not alive() or not convertEnabled or os.clock()-lastConvertAttempt<10 then return false end
+    lastConvertAttempt=os.clock()
+    converting=true; actionBusy=true
+    local panelToClose
     local function finish(message)
-        converting = false
-        actionBusy = false
+        converting=false; actionBusy=false
         if alive() then setStatus(message) end
     end
 
-    local ready, reason = getConvertReadiness()
-    if not ready then
-        finish(reason)
-        return false
-    end
+    local ready,reason=getConvertReadiness()
+    if not ready then finish(reason); return false end
+    local initialTotal=getConvertTotal()
+    local initialManure=getManureCount()
+    local manureNow,iceNow=getConvertBreakdown()
+    setStatus("K"..tostring(manureNow or "?").." + E"..tostring(iceNow or "?").." - MENUJU MESIN")
 
-    local initialTotal = getConvertTotal()
-    local manureNow, iceNow = getConvertBreakdown()
-    setStatus("K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?")
-        .. " = " .. tostring(initialTotal or "?") .. " - MENUJU MESIN")
-
-    -- Always approach the real machine prompt first. Do not treat a cached
-    -- ConvertUI instance as proof that the player is at the machine.
-    local prompt = getNearestConvertPrompt()
-    if not prompt then
-        finish("MESIN/PROMPT CONVERT TIDAK DITEMUKAN")
-        return false
-    end
-
-    local position = getPosition(prompt)
-    if not position then
-        finish("POSISI PROMPT CONVERT TIDAK TERBACA")
-        return false
-    end
-
-    setStatus("MENUJU MESIN CONVERT")
-    if not teleportNear(position, 2, prompt) then
-        finish("GAGAL MENCAPAI JARAK MESIN")
-        return false
-    end
-
-    if not alive() or not convertEnabled then
-        finish("CONVERT DIBATALKAN")
-        return false
-    end
-
-    -- Trigger only after confirming the character is close enough.
-    local root = getRoot()
-    local distance = root and (root.Position - position).Magnitude or math.huge
-    if distance > math.max(12, (prompt.MaxActivationDistance or 10) + 4) then
-        finish("POSISI MASIH JAUH DARI PROMPT: " .. math.floor(distance))
-        return false
+    local prompt=getNearestConvertPrompt()
+    if not prompt then finish("MESIN/PROMPT CONVERT TIDAK DITEMUKAN"); return false end
+    local position=getPosition(prompt)
+    if not position or not teleportNear(position,2,prompt) then finish("GAGAL MENCAPAI MESIN CONVERT"); return false end
+    local root=getRoot()
+    if not root or (root.Position-position).Magnitude>math.max(12,(prompt.MaxActivationDistance or 10)+4) then
+        finish("POSISI BELUM DALAM JANGKAUAN PROMPT"); return false
     end
 
     setStatus("DI MESIN - MEMBUKA PANEL")
-    if not activatePrompt(prompt) then
-        finish("PROMPT CONVERT GAGAL DIPICU")
-        return false
-    end
-
-    local ui
-    local openedAt = os.clock()
+    if not activatePrompt(prompt) then finish("PROMPT CONVERT GAGAL DIPICU"); return false end
+    local ui; local openStarted=os.clock()
     repeat
-        task.wait(0.25)
-        if not alive() or not convertEnabled then
-            finish("CONVERT DIBATALKAN")
-            return false
-        end
-        ui = getConvertUI()
-    until (ui and ui.masuk and ui.klaim) or os.clock() - openedAt > 12
-
-    if not (ui and ui.masuk and ui.klaim) then
-        finish("SUDAH DI MESIN, TAPI PANEL TIDAK TERBUKA")
-        return false
-    end
-
-    local stillReady, latestReason = getConvertReadiness()
-    if not stillReady then
-        finish(latestReason)
-        return false
-    end
-
-    -- Use the actual GUI button/controller. Calling the RF directly can return
-    -- without proving the UI transaction ran, and can leave this thread waiting.
-    local beforeTotal = getConvertTotal()
-    local beforeGold = readGold(ui)
+        task.wait(0.2)
+        if not alive() or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
+        ui=getConvertUI()
+    until (ui and ui.masuk and ui.klaim) or os.clock()-openStarted>12
+    if not ui or not ui.masuk or not ui.klaim then finish("PANEL CONVERT TIDAK TERBUKA"); return false end
+    panelToClose=ui.panel
 
     setStatus("PANEL TERBUKA - MENEKAN MASUKKAN")
-    if not clickConvertButton(ui.masuk) then
-        finish("TOMBOL MASUKKAN GAGAL DIKLIK")
-        return false
-    end
+    if not clickConvertButton(ui.masuk) then finish("TOMBOL MASUKKAN GAGAL"); return false end
+    setStatus("KOTORAN DIMASUKKAN - MENUNGGU PROSES MESIN")
 
-    -- The server conversion has a 4.5-second processing window. Poll longer
-    -- for replication, but never infer success from a successful click alone.
-    local deposited = false
-    local lastGold = beforeGold
-    local verifyStarted = os.clock()
-    while alive() and convertEnabled and os.clock() - verifyStarted < 30 do
-        task.wait(0.35)
-        ui = getConvertUI() or ui
-        local currentGold = readGold(ui)
-        local currentTotal = getConvertTotal()
-
-        if currentGold > beforeGold
-            or (beforeTotal and currentTotal and currentTotal < beforeTotal) then
-            deposited = true
-            lastGold = currentGold
-            break
+    -- Proses server diketahui 4,5 detik. Tunggu tombol Klaim benar-benar aktif.
+    local processStarted=os.clock(); local claimReady=false
+    while alive() and convertEnabled and os.clock()-processStarted<25 do
+        task.wait(0.25)
+        ui=getConvertUI() or ui
+        if ui and ui.klaim and ui.klaim.Visible and ui.klaim.Active and os.clock()-processStarted>=4.5 then
+            claimReady=true; break
+        end
+        local statusText=(ui and getGuiObjectText(ui.status) or ""):lower()
+        if (statusText:find("selesai",1,true) or statusText:find("berhasil",1,true) or statusText:find("siap klaim",1,true))
+            and ui and ui.klaim and ui.klaim.Visible and ui.klaim.Active then
+            claimReady=true; break
         end
     end
+    if not alive() or not convertEnabled then finish("CONVERT DIBATALKAN"); return false end
+    if not claimReady then finish("PROSES MASUKKAN GAGAL / TOMBOL KLAIM TIDAK AKTIF"); return false end
 
-    if not alive() or not convertEnabled then
-        finish("CONVERT DIBATALKAN")
-        return false
-    end
+    ui=getConvertUI() or ui
+    setStatus("PROSES SELESAI - OTOMATIS KLAIM GOLD")
+    if not ui or not ui.klaim or not clickConvertButton(ui.klaim) then finish("KLAIM GOLD GAGAL DIKLIK"); return false end
 
-    if not deposited then
-        finish("MASUKKAN DIKLIK - SERVER BELUM MENGUBAH STOK/SALDO")
-        return false
-    end
-
-    -- Only claim after a verified deposit; use the game's GUI handler too.
-    setStatus("SETORAN TERVERIFIKASI - MENEKAN KLAIM")
-    ui = getConvertUI() or ui
-    if not clickConvertButton(ui.klaim) then
-        finish("SETORAN MASUK - TOMBOL KLAIM GAGAL")
-        return false
-    end
-
-    local claimStarted = os.clock()
-    while alive() and convertEnabled and os.clock() - claimStarted < 20 do
-        task.wait(0.35)
-        local currentTotal = getConvertTotal()
-        local currentGold = readGold(getConvertUI() or ui)
-        if (beforeTotal and currentTotal and currentTotal < beforeTotal)
-            or currentGold < lastGold then
-            closeConvertMachine((getConvertUI() or ui).panel)
-            finish("CONVERT BERHASIL - SETORAN & KLAIM TERVERIFIKASI")
-            return true
+    local claimStarted=os.clock(); local claimed=false
+    while alive() and convertEnabled and os.clock()-claimStarted<20 do
+        task.wait(0.25)
+        ui=getConvertUI() or ui
+        local currentManure=getManureCount()
+        local currentTotal=getConvertTotal()
+        local statusText=(ui and getGuiObjectText(ui.status) or ""):lower()
+        if (initialManure and currentManure~=nil and currentManure<initialManure)
+            or (initialTotal and currentTotal~=nil and currentTotal<initialTotal)
+            or statusText:find("berhasil",1,true) or statusText:find("diklaim",1,true) then
+            claimed=true; break
         end
     end
+    if not claimed then finish("KLAIM DITEKAN - HASIL SERVER BELUM TERKONFIRMASI"); return false end
 
-    finish("SETORAN MASUK - MENUNGGU KONFIRMASI KLAIM")
-    return false
+    local closed=closeConvertMachine((getConvertUI() or ui).panel or panelToClose)
+    if not closed then finish("KONVERSI BERHASIL - PANEL GAGAL DITUTUP"); return false end
+
+    task.wait(0.5)
+    local remainingManure=getManureCount() or 0
+    local remainingTotal=getConvertTotal() or remainingManure
+    teleportToFirstDropping=true
+    finish("CONVERT & KLAIM BERHASIL - SISA TAS "..tostring(remainingTotal).." - FARM LANJUT")
+    return true
 end
 -- AUTO CONVERT berjalan independen dari AUTO FARM.
 task.spawn(function()
@@ -1394,7 +1342,9 @@ task.spawn(function()
         local convertTotal = getConvertTotal()
         if convertTotal and convertTotal >= CONVERT_LIMIT then
             local manureNow, iceNow = getConvertBreakdown()
-            setStatus("FARM JEDA - K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?") .. " = " .. tostring(convertTotal) .. "/" .. CONVERT_LIMIT)
+            setStatus(convertEnabled
+                and ("FARM JEDA - AUTO CONVERT MEMPROSES K" .. tostring(manureNow or "?") .. " + E" .. tostring(iceNow or "?"))
+                or "FARM JEDA - INVENTORY PENUH, CONVERT OFF")
             continue
         end
 
