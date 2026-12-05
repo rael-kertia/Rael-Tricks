@@ -570,6 +570,26 @@ local function findManureTools()
     return found
 end
 
+local function isInventoryCounterObject(object)
+    -- Jangan pernah membaca angka dari panel ConvertUI: panel dapat tetap
+    -- menyimpan teks hasil konversi lama walaupun sudah ditutup.
+    local current = object
+    while current and current ~= playerGui do
+        local name = (current.Name or ""):lower()
+        if name:find("convertui", 1, true) or name:find("panelconvert", 1, true) then
+            return false
+        end
+        if current:IsA("ScreenGui") and not current.Enabled then
+            return false
+        end
+        if current:IsA("GuiObject") and not current.Visible then
+            return false
+        end
+        current = current.Parent
+    end
+    return true
+end
+
 local function parseStackNumber(value)
     if typeof(value) == "number" then
         return value >= 0 and value or nil
@@ -582,13 +602,15 @@ local function parseStackNumber(value)
 end
 
 local function getManureCount()
-    -- Tool yang sudah tidak ada berarti inventory Kotoran kosong.
-    -- Jangan biarkan label hotbar lama mempertahankan angka setelah konversi.
-    if #findManureTools() == 0 then return 0 end
+    -- Tanpa Tool Kotoran di Backpack/Character, stok kotoran pasti nol.
+    local manureTools = findManureTools()
+    if #manureTools == 0 then return 0 end
 
-    -- Jumlah stack dibaca dari UI inventory, bukan metadata Tool.
+    -- Baca counter inventory yang sedang tampil saja. Abaikan ConvertUI,
+    -- termasuk teks lama yang masih tersimpan pada panel tersembunyi.
     for _, object in ipairs(playerGui:GetDescendants()) do
-        if object:IsA("TextLabel") or object:IsA("TextButton") then
+        if (object:IsA("TextLabel") or object:IsA("TextButton"))
+            and isInventoryCounterObject(object) then
             local text = (object.Text or ""):lower()
             if text:find("kotoran", 1, true) then
                 local value = tonumber(text:match("[x×]%s*(%d+)"))
@@ -598,14 +620,14 @@ local function getManureCount()
         end
     end
 
-    -- Jika UI memisahkan nama dan angka, cari angka hanya di slot inventory
-    -- yang memuat nama Kotoran. Jangan membaca atribut generik Tool.
+    -- UI yang memisahkan nama dan jumlah: hanya slot inventory yang terlihat.
     for _, object in ipairs(playerGui:GetDescendants()) do
-        if object:IsA("GuiObject") then
+        if object:IsA("GuiObject") and isInventoryCounterObject(object) then
             local name = (object.Name or ""):lower()
             if name:find("kotoran", 1, true) then
                 for _, child in ipairs(object:GetDescendants()) do
-                    if child:IsA("TextLabel") or child:IsA("TextButton") then
+                    if (child:IsA("TextLabel") or child:IsA("TextButton"))
+                        and isInventoryCounterObject(child) then
                         local value = tonumber((child.Text or ""):match("(%d+)"))
                         if value then return value end
                     end
@@ -689,7 +711,8 @@ local function getInventoryStackCount(matchNames)
     -- Fallback hanya pada label UI yang menyebut nama item sekaligus
     -- menampilkan format stack xN / Nx. Tidak ada tebakan +1.
     for _, object in ipairs(playerGui:GetDescendants()) do
-        if object:IsA("TextLabel") or object:IsA("TextButton") then
+        if (object:IsA("TextLabel") or object:IsA("TextButton"))
+            and isInventoryCounterObject(object) then
             local text = (object.Text or ""):lower()
             for _, name in ipairs(matchNames) do
                 if text:find(name, 1, true) then
