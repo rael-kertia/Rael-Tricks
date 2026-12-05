@@ -272,12 +272,12 @@ end
 
 -- FARM menggunakan pathfinding adaptif: deteksi macet, lalu hitung ulang rute.
 -- Aktifkan sprint melalui kontrol asli game (Shift / tombol Sprint UI).
-local function setOriginalSprint(enabled)
+local function setOriginalSprint(enabled, token)
     local keyCode = 0x10 -- LeftShift, input sprint Roblox yang umum
     if enabled then
-        if typeof(keypress) == "function" then
-            pcall(function() keypress(keyCode) end)
-            return "SHIFT"
+        if typeof(keypress) == "function" and typeof(keyrelease) == "function" then
+            local ok = pcall(function() keypress(keyCode) end)
+            if ok then return "SHIFT" end
         end
 
         -- Mobile: cari tombol sprint milik game, bukan membuat kontrol baru.
@@ -297,8 +297,12 @@ local function setOriginalSprint(enabled)
             end
         end
     else
-        if typeof(keyrelease) == "function" then
+        if token == "SHIFT" and typeof(keyrelease) == "function" then
             pcall(function() keyrelease(keyCode) end)
+            return true
+        elseif typeof(token) == "Instance" and token.Parent
+            and token:IsA("GuiButton") and typeof(firesignal) == "function" then
+            pcall(function() firesignal(token.MouseButton1Click) end)
             return true
         end
     end
@@ -477,7 +481,7 @@ end
 local function pathfindTo(position, prompt)
     local sprintToken = setOriginalSprint(true)
     local ok, result = pcall(pathfindToCore, position, prompt)
-    setOriginalSprint(false)
+    setOriginalSprint(false, sprintToken)
     if not ok then
         setStatus("PATHFIND ERROR: " .. tostring(result))
         return false
