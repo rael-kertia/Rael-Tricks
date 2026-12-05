@@ -597,12 +597,27 @@ local function parseStackNumber(value)
 end
 
 local function getManureCount()
-    -- Tanpa Tool Kotoran di Backpack/Character, stok kotoran pasti nol.
+    -- Sumber utama adalah attribute Player, bukan teks UI inventory.
+    -- Attribute ini tetap tersedia saat panel tas ditutup.
+    local playerCount = player:GetAttribute("Kotoran_Tas")
+    if typeof(playerCount) == "number" and playerCount >= 0 then
+        return playerCount
+    end
+
+    -- Cadangan: jumlah stack pada Tool Kotoran.
     local manureTools = findManureTools()
+    local toolTotal, foundToolCount = 0, false
+    for _, tool in ipairs(manureTools) do
+        local count = tool:GetAttribute("Count")
+        if typeof(count) == "number" and count >= 0 then
+            toolTotal = toolTotal + count
+            foundToolCount = true
+        end
+    end
+    if foundToolCount then return toolTotal end
     if #manureTools == 0 then return 0 end
 
-    -- Baca counter inventory yang sedang tampil saja. Abaikan ConvertUI,
-    -- termasuk teks lama yang masih tersimpan pada panel tersembunyi.
+    -- Fallback UI hanya jika kedua sumber data langsung tidak tersedia.
     for _, object in ipairs(playerGui:GetDescendants()) do
         if (object:IsA("TextLabel") or object:IsA("TextButton"))
             and isInventoryCounterObject(object) then
@@ -611,22 +626,6 @@ local function getManureCount()
                 local value = tonumber(text:match("[x×]%s*(%d+)"))
                     or tonumber(text:match("(%d+)%s*[x×]"))
                 if value then return value end
-            end
-        end
-    end
-
-    -- UI yang memisahkan nama dan jumlah: hanya slot inventory yang terlihat.
-    for _, object in ipairs(playerGui:GetDescendants()) do
-        if object:IsA("GuiObject") and isInventoryCounterObject(object) then
-            local name = (object.Name or ""):lower()
-            if name:find("kotoran", 1, true) then
-                for _, child in ipairs(object:GetDescendants()) do
-                    if (child:IsA("TextLabel") or child:IsA("TextButton"))
-                        and isInventoryCounterObject(child) then
-                        local value = tonumber((child.Text or ""):match("(%d+)"))
-                        if value then return value end
-                    end
-                end
             end
         end
     end
@@ -639,9 +638,19 @@ end
 
 -- Baca jumlah item dari Tool inventory; kristal es ikut memenuhi ambang 2.000.
 local function getInventoryStackCount(matchNames)
-    -- Hitung stack Kristal Es hanya dari field stack yang eksplisit.
-    -- Jangan membaca Total/Value generik: pada Tool game field tersebut
-    -- dapat berisi metadata, bukan kuantitas inventory.
+    -- Kristal Es juga memiliki attribute Player yang tetap terbaca saat tas ditutup.
+    for _, name in ipairs(matchNames) do
+        if name == "kristal es" or name == "kristales" or name == "ice crystal" then
+            local playerCount = player:GetAttribute("Kotoran_Es")
+            if typeof(playerCount) == "number" and playerCount >= 0 then
+                return playerCount
+            end
+            break
+        end
+    end
+
+    -- Hitung stack hanya dari field kuantitas yang eksplisit.
+    -- Jangan membaca Total/Value generik karena bisa berupa metadata.
     local total, foundAny = 0, false
     local containers = {backpack, player.Character}
     local countKeys = {"Amount", "Jumlah", "Count", "Stack", "Quantity"}
