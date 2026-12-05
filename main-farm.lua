@@ -571,18 +571,13 @@ local function findManureTools()
 end
 
 local function isInventoryCounterObject(object)
-    -- Jangan pernah membaca angka dari panel ConvertUI: panel dapat tetap
-    -- menyimpan teks hasil konversi lama walaupun sudah ditutup.
+    -- Counter inventory tetap valid walau tas ditutup/GUI disembunyikan.
+    -- Yang dikecualikan hanya panel ConvertUI agar teks hasil lama tidak
+    -- terbaca sebagai stok tas setelah konversi.
     local current = object
     while current and current ~= playerGui do
         local name = (current.Name or ""):lower()
         if name:find("convertui", 1, true) or name:find("panelconvert", 1, true) then
-            return false
-        end
-        if current:IsA("ScreenGui") and not current.Enabled then
-            return false
-        end
-        if current:IsA("GuiObject") and not current.Visible then
             return false
         end
         current = current.Parent
