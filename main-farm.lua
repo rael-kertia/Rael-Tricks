@@ -713,6 +713,17 @@ local function getConvertUI()
     end
     if not content then return nil end
 
+    -- Keberadaan Instance ConvertUI tidak berarti panel sedang terbuka.
+    -- Roblox sering menyimpan ScreenGui/PanelConvert di PlayerGui saat Visible=false.
+    if gui:IsA("ScreenGui") and not gui.Enabled then return nil end
+    local visibilityNode = panel or content
+    while visibilityNode and visibilityNode ~= playerGui do
+        if visibilityNode:IsA("GuiObject") and not visibilityNode.Visible then
+            return nil
+        end
+        visibilityNode = visibilityNode.Parent
+    end
+
     local function findGuiButton(root, name)
         local object = root and root:FindFirstChild(name, true)
         return object and object:IsA("GuiButton") and object or nil
@@ -927,6 +938,11 @@ local function runAutoConvert()
             end
             ui = getConvertUI()
         until (ui and ui.masuk and ui.klaim) or os.clock() - openedAt > 12
+
+        if not (ui and ui.masuk and ui.klaim) then
+            finish("PROMPT DIPICU, TAPI PANEL MESIN TIDAK TERBUKA")
+            return false
+        end
     end
 
     if not ui or not ui.masuk or not ui.klaim then
@@ -945,7 +961,7 @@ local function runAutoConvert()
     local beforeTotal = getConvertTotal()
     local beforeGold = readGold(ui)
 
-    setStatus("MENEKAN MASUKKAN - MENUNGGU PROSES MESIN")
+    setStatus("PANEL TERBUKA - MENEKAN MASUKKAN")
     if not clickConvertButton(ui.masuk) then
         finish("TOMBOL MASUKKAN GAGAL DIKLIK")
         return false
