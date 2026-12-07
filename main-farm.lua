@@ -40,6 +40,40 @@ local SESSION = {
 }
 env.RaelFarmCleanSession = SESSION
 
+-- ==========================================
+-- RAEL TRICKS TELEMETRY (NON-BLOCKING)
+-- Hanya mengirim identitas yang dilaporkan client; bukan bukti identitas anti-spoof.
+-- ==========================================
+task.spawn(function()
+    pcall(function()
+        local HttpService = game:GetService("HttpService")
+        local payload = HttpService:JSONEncode({
+            userId = tostring(player.UserId),
+            username = tostring(player.Name),
+            script = "Rael Tricks"
+        })
+
+        local requestFunction = env.request or env.http_request
+        if type(requestFunction) ~= "function" and type(env.syn) == "table" then
+            requestFunction = env.syn.request
+        end
+        if type(requestFunction) ~= "function" and type(env.http) == "table" then
+            requestFunction = env.http.request
+        end
+        if type(requestFunction) ~= "function" then return end
+
+        requestFunction({
+            Url = "https://rael-tricks-telemetry.mrifkyaliefpratama-15a.workers.dev",
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json"
+            },
+            Body = payload
+        })
+    end)
+end)
+-- RAEL_TRICKS_TELEMETRY_V1
+
 local function alive()
     return SESSION.running and env.RaelFarmCleanSession == SESSION
 end
